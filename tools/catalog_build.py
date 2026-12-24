@@ -63,10 +63,10 @@ DISTRIBUTIONS = ("release", "build-yourself")
 DEVICES = {"mpc-sample": "MPC Sample"}
 # the fixed styles per kind (catalog/styles.json; "midi" is an instrument with role "midi"), 2026-11-23
 STYLES_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "catalog", "styles.json")
-STYLES = {k: [s["id"] for s in v] for k, v in json.load(open(STYLES_FILE))["styles"].items()} if os.path.isfile(STYLES_FILE) else {}
+STYLES = {k: [s["id"] for s in v] for k, v in json.load(open(STYLES_FILE, encoding="utf-8"))["styles"].items()} if os.path.isfile(STYLES_FILE) else {}
 # the tag vocabulary (catalog/tags.json, 2026-12-07): every tag must be in one of its groups; aliases and retired tags are refused
 TAGS_FILE = os.path.join(os.path.dirname(STYLES_FILE), "tags.json")
-TAG_DOC = json.load(open(TAGS_FILE)) if os.path.isfile(TAGS_FILE) else {}
+TAG_DOC = json.load(open(TAGS_FILE, encoding="utf-8")) if os.path.isfile(TAGS_FILE) else {}
 TAG_VOCAB = {t for g in TAG_DOC.get("groups", []) for t in g["tags"]}
 TAG_ALIASES = TAG_DOC.get("aliases", {})
 TAG_RETIRED = set(TAG_DOC.get("retired", []))
@@ -87,7 +87,7 @@ MAX_TAGS = 8
 MIN_TAGS = 2   # a registry entry needs at least this many, so the tag chips find it (docs/CATALOG.md, "Tag vocabulary")
 MAX_UNCOLLECTED = 5   # entries one repo may list per author without a collection (docs/CATALOG.md, "Collections")
 COLLECTION_FIELDS = ("id", "title", "author", "repo", "summary")
-CATALOG_FILES = {"added.json", "apps.json", "confirmed.json", "downloads.json", "patches.json", "device_apps.json", "styles.json", "tags.json", "yanked.json"}   # the only JSON directly in catalog/; plugin entries live in plugins/
+CATALOG_FILES = {"added.json", "apps.json", "confirmed.json", "downloads.json", "patches.json", "device_apps.json", "controllers.json", "styles.json", "tags.json", "yanked.json"}   # the only JSON directly in catalog/; plugin entries live in plugins/
 OPEN_LICENSES = {"MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Apache-2.0", "GPL-2.0-only", "GPL-2.0-or-later",
                  "GPL-3.0-only", "GPL-3.0-or-later", "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only",
                  "LGPL-3.0-or-later", "AGPL-3.0-only", "AGPL-3.0-or-later", "MPL-2.0", "Unlicense", "CC0-1.0", "Zlib"}
@@ -496,7 +496,7 @@ def load_registry(path, check=None):
     entries, problems, ids, repos, comp_ids = [], [], {}, {}, {}
     for f in sorted(glob.glob(os.path.join(path, "*.json"))):
         try:
-            e = json.load(open(f))
+            e = json.load(open(f, encoding="utf-8"))
         except ValueError as ex:
             problems.append((f, "invalid JSON: %s" % ex))
             continue
@@ -563,7 +563,7 @@ def load_collections(path, entries, registry=None):
     cols, problems = {}, []
     for f in sorted(glob.glob(os.path.join(path, "*.json"))):
         try:
-            with open(f) as fh:
+            with open(f, encoding="utf-8") as fh:
                 c = json.load(fh)
         except ValueError as ex:
             problems.append((f, "invalid JSON: %s" % ex))
@@ -647,7 +647,7 @@ def load_added(path):
     if not os.path.exists(path):
         return {}, []
     try:
-        data = json.load(open(path))
+        data = json.load(open(path, encoding="utf-8"))
     except ValueError as err:
         return {}, [(path, "not valid JSON: %s" % err)]
     if not isinstance(data, dict):
@@ -701,7 +701,7 @@ def load_previous(where):
     try:
         if re.match(r"https?://", where):
             return read_json(urllib.request.Request(where, headers={"User-Agent": "mpc-vst-catalog"}))
-        return json.load(open(where))
+        return json.load(open(where, encoding="utf-8"))
     except Exception as ex:
         print("warning: --previous %s not read (%s): a tested.json that can't be read loses its results" % (where, ex), file=sys.stderr)
         return {}
@@ -949,6 +949,88 @@ def fetch(src, asset, dest):
         src.download(asset, dest)
 
 
+# What checking a release zip found is kept in <cache>/results, so a later build does not download the zip again (a full build fetched some
+# 57 GB). The workflow carries that folder between runs. A result is reused only for the same asset (GitHub gives a replaced file a new id)
+# checked by the same code: the key holds the contents of every file in tools/. CATALOG_FULL=1 checks everything again.
+_TOOLS_HASH = []
+
+
+def tools_hash(root=None):
+    """A sha256 over every file under tools/ (name and contents), byte-compiled ones aside."""
+    if root is None and _TOOLS_HASH:
+        return _TOOLS_HASH[0]
+    h = hashlib.sha256()
+    top = root or os.path.dirname(os.path.abspath(__file__))
+    for d, dirs, files in os.walk(top):
+        dirs[:] = sorted(x for x in dirs if x != "__pycache__")
+        for n in sorted(f for f in files if not f.endswith(".pyc")):
+            path = os.path.join(d, n)
+            h.update(os.path.relpath(path, top).encode() + b"\0")
+            with open(path, "rb") as f:
+                h.update(hashlib.sha256(f.read()).digest())
+    if root is None:
+        _TOOLS_HASH.append(h.hexdigest())
+    return h.hexdigest()
+
+
+def result_path(cache, asset, what):
+    """Where the result of checking `asset` with the parameters `what` is kept, None for one that is not kept: a zip this build converted
+    (no GitHub id yet)."""
+    if asset.get("_local") or not isinstance(asset.get("id"), int):
+        return None
+    key = json.dumps([tools_hash(), asset["id"], asset.get("size"), asset.get("updated_at"), asset.get("browser_download_url"), what], sort_keys=True)
+    return os.path.join(cache, "results", hashlib.sha256(key.encode()).hexdigest() + ".json")
+
+
+def kept_result(path):
+    if not path or os.environ.get("CATALOG_FULL"):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def keep_result(path, result):
+    """Write the result, and return it as a later build would read it."""
+    text = json.dumps(result)
+    if path:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".part", "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(path + ".part", path)
+    return json.loads(text)
+
+
+def checked(src, asset, cache, zpath, **kw):
+    """catalog_check.check() of a release asset, and its vst2_folder(): from <cache>/results when this asset was checked before, else
+    downloaded to zpath and checked. A download or a read that fails is not kept, nor is a failure repaired_asset() may fix (it needs the zip)."""
+    path = result_path(cache, asset, ["check", kw])
+    got = kept_result(path)
+    if got is None:
+        if not os.path.exists(zpath):
+            fetch(src, asset, zpath)
+        errors, warnings, rec = catalog_check.check(zpath, catalog=True, **kw)
+        got = {"errors": errors, "warnings": warnings, "rec": rec, "vst2": None if errors else vst2_folder(zpath)}
+        got = keep_result(None if only_escaped_meta(errors) else path, got)
+    return got["errors"], got["warnings"], got["rec"], got["vst2"]
+
+
+def checked_sdk(src, asset, cache, zpath, folder):
+    """sdk_check() of a release's SDK-format zip with its size and sha256, kept the same way -> (errors, size, sha256)."""
+    path = result_path(cache, asset, ["sdk", folder])
+    got = kept_result(path)
+    if got is None:
+        if not os.path.exists(zpath):
+            src.download(asset, zpath)
+        errs = sdk_check(zpath, folder)
+        with open(zpath, "rb") as f:
+            data = f.read()
+        got = keep_result(path, {"errors": errs, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+    return got["errors"], got["size"], got["sha256"]
+
+
 def tag_versions(e, src, yanked, tested, keep, problems):
     """Versions of a build-yourself entry: one per vX.Y.Z git tag that contains the declared build script.
     No download, checksum or size exists for these (nothing is published). Also reports any release zip on the repo."""
@@ -1122,15 +1204,12 @@ def build(entries, src, cache, yanked, keep=10, now=None, require_portable=(), a
             repaired = None   # set when the zip listed is the catalog's repaired copy of the author's (repaired_asset)
             zpath = os.path.join(cache, "%s-%s.zip" % (e["id"], asset["id"]))
             try:
-                if not os.path.exists(zpath):
-                    fetch(src, asset, zpath)
-                errors, warnings, rec = catalog_check.check(zpath, catalog=True, expect_id=e["id"], expect_repo=rel.get("_repo", e["repo"]),
-                                                              require_portable=e["id"] in require_portable)
+                errors, warnings, rec, folder = checked(src, asset, cache, zpath, expect_id=e["id"], expect_repo=rel.get("_repo", e["repo"]),
+                                                        require_portable=e["id"] in require_portable)
                 if only_escaped_meta(errors) and (fixed := repaired_asset(src, asset, zpath, cache)):   # #1816: list a repaired copy
                     zpath = os.path.join(cache, "%s-%s.zip" % (e["id"], fixed["id"]))
-                    fetch(src, fixed, zpath)
-                    errors, warnings, rec = catalog_check.check(zpath, catalog=True, expect_id=e["id"], expect_repo=rel.get("_repo", e["repo"]),
-                                                                  require_portable=e["id"] in require_portable)
+                    errors, warnings, rec, folder = checked(src, fixed, cache, zpath, expect_id=e["id"], expect_repo=rel.get("_repo", e["repo"]),
+                                                            require_portable=e["id"] in require_portable)
                     if not errors:
                         repaired = {"url": asset["browser_download_url"], "reason": REPAIRED_WHY}
                         asset = fixed
@@ -1161,13 +1240,10 @@ def build(entries, src, cache, yanked, keep=10, now=None, require_portable=(), a
             if len(a64) == 1:
                 z64 = os.path.join(cache, "%s-%s.zip" % (e["id"], a64[0]["id"]))
                 try:
-                    if not os.path.exists(z64):
-                        fetch(src, a64[0], z64)
-                    err64, warn64, rec64 = catalog_check.check(z64, catalog=True, expect_id=e["id"], expect_repo=rel.get("_repo", e["repo"]))
+                    err64, warn64, rec64, folder64 = checked(src, a64[0], cache, z64, expect_id=e["id"], expect_repo=rel.get("_repo", e["repo"]))
                     if only_escaped_meta(err64) and (fixed := repaired_asset(src, a64[0], z64, cache)):   # #1816, as for the armv7 zip
                         z64 = os.path.join(cache, "%s-%s.zip" % (e["id"], fixed["id"]))
-                        fetch(src, fixed, z64)
-                        err64, warn64, rec64 = catalog_check.check(z64, catalog=True, expect_id=e["id"], expect_repo=rel.get("_repo", e["repo"]))
+                        err64, warn64, rec64, folder64 = checked(src, fixed, cache, z64, expect_id=e["id"], expect_repo=rel.get("_repo", e["repo"]))
                         if not err64:
                             repaired = repaired or {"url": a64[0]["browser_download_url"], "reason": REPAIRED_WHY}
                             a64 = [fixed]
@@ -1218,7 +1294,7 @@ def build(entries, src, cache, yanked, keep=10, now=None, require_portable=(), a
                              if str(t["version"]).lstrip("v") == rec["version"]]
             # MPC OS 3.10.1: is every build an Akai plugin folder (plugin.json naming its .so)? Then the per-build zip's portable
             # folder copies straight into "VST2 Plugins" (used for the site's hand-copy download; the Plugin Manager installs every plugin).
-            folders = {vst2_folder(zpath)} | ({vst2_folder(z64)} if "aarch64" in rec["assets"] and not gen2_only else set())
+            folders = {folder} | ({folder64} if "aarch64" in rec["assets"] and not gen2_only else set())
             if len(folders) == 1 and None not in folders:
                 rec["vst2"] = {"folder": folders.pop()}
             # the release's Akai SDK-format zip (tools/sdk_zip.py), when it has one: one folder for every MPC
@@ -1226,16 +1302,13 @@ def build(entries, src, cache, yanked, keep=10, now=None, require_portable=(), a
             if len(sdk) == 1 and rec.get("vst2"):
                 zs = os.path.join(cache, "%s-%s.zip" % (e["id"], sdk[0]["id"]))
                 try:
-                    if not os.path.exists(zs):
-                        src.download(sdk[0], zs)
-                    errs = sdk_check(zs, rec["vst2"]["folder"])
+                    errs, sdk_size, sdk_sha = checked_sdk(src, sdk[0], cache, zs, rec["vst2"]["folder"])
                 except Exception as ex:
                     errs = ["download failed: %s" % ex]
                 if errs:
                     rec["warnings"] = rec["warnings"] + ["SDK zip not listed: " + "; ".join(errs)]
                 else:
-                    rec["assets"]["sdk"] = {"url": sdk[0]["browser_download_url"], "size": os.path.getsize(zs),
-                                            "sha256": hashlib.sha256(open(zs, "rb").read()).hexdigest()}
+                    rec["assets"]["sdk"] = {"url": sdk[0]["browser_download_url"], "size": sdk_size, "sha256": sdk_sha}
             versions.append(rec)
         # A failing release is "superseded" when a release published after it passes and is not yanked: the catalog
         # already serves the fix, and an old tag can't be rebuilt, so it is history, not something to report.
@@ -1614,7 +1687,7 @@ def main():
         print("%d entries, %d closed-source, %d collections, %d listings, %d problems" % (
             len(entries), len(closed), len(collections), len(listings), len(reg_problems)))
         sys.exit(1 if reg_problems else 0)
-    yanked = set(json.load(open(a.yanked))) if os.path.exists(a.yanked) else set()
+    yanked = set(json.load(open(a.yanked, encoding="utf-8"))) if os.path.exists(a.yanked) else set()
     if a.require_portable:
         # The plugins they depend on are built too (not judged), so a dependency isn't "missing" just because only these were built.
         by_id, ids = {e["id"]: e for e in entries}, set(a.require_portable)
@@ -1639,7 +1712,7 @@ def main():
         print("%d entries checked for the portable layout (%d more built for their dependencies), %d problems"
               % (len(a.require_portable), len(sel) - len(a.require_portable) + len(picked), len(bad)))
         sys.exit(1 if bad or reg_problems else 0)
-    confirmed = json.load(open(a.confirmed)) if os.path.exists(a.confirmed) else {}
+    confirmed = json.load(open(a.confirmed, encoding="utf-8")) if os.path.exists(a.confirmed) else {}
     previous = load_previous(a.previous)
     added = added_with_previous(added, previous, entries)
     catalog, problems = build(entries, GitHub(os.environ.get("GITHUB_TOKEN")), a.cache, yanked, a.keep, added=added, collections=collections,
@@ -1653,19 +1726,19 @@ def main():
     problems += cproblems
     breakage += catalog_breakage
     os.makedirs(a.out, exist_ok=True)
-    json.dump(catalog, open(os.path.join(a.out, "catalog.json"), "w"), indent=1)
-    json.dump(closed_catalog, open(os.path.join(a.out, "catalog-closed.json"), "w"), indent=1)
-    json.dump(problems, open(os.path.join(a.out, "problems.json"), "w"), indent=1)
+    json.dump(catalog, open(os.path.join(a.out, "catalog.json"), "w", encoding="utf-8"), indent=1)
+    json.dump(closed_catalog, open(os.path.join(a.out, "catalog-closed.json"), "w", encoding="utf-8"), indent=1)
+    json.dump(problems, open(os.path.join(a.out, "problems.json"), "w", encoding="utf-8"), indent=1)
     catalog_listings.write_listings(listings, a.out)   # its own file: catalog.json never carries a listing
     # converted SDK zips to upload to <SDK_CONVERTED_REPO> release <SDK_CONVERTED_TAG> before the catalog is published (catalog.yml)
-    open(os.path.join(a.out, "sdk-converted.txt"), "w").write("".join(p + "\n" for p in SDK_PENDING))
+    open(os.path.join(a.out, "sdk-converted.txt"), "w", encoding="utf-8").write("".join(p + "\n" for p in SDK_PENDING))
     # repaired zips to upload to the same repo's release REPAIRED_TAG (catalog.yml)
-    open(os.path.join(a.out, "repaired.txt"), "w").write("".join(p + "\n" for p in REPAIRED_PENDING))
+    open(os.path.join(a.out, "repaired.txt"), "w", encoding="utf-8").write("".join(p + "\n" for p in REPAIRED_PENDING))
     flagged = flagged_of(catalog, entries)
-    json.dump(flagged, open(os.path.join(a.out, "flags.json"), "w"), indent=1)
+    json.dump(flagged, open(os.path.join(a.out, "flags.json"), "w", encoding="utf-8"), indent=1)
     overlaps = hook_overlaps_of(catalog["plugins"])
-    json.dump(overlaps, open(os.path.join(a.out, "overlaps.json"), "w"), indent=1)
-    json.dump(breakage, open(os.path.join(a.out, "breakage.json"), "w"), indent=1)
+    json.dump(overlaps, open(os.path.join(a.out, "overlaps.json"), "w", encoding="utf-8"), indent=1)
+    json.dump(breakage, open(os.path.join(a.out, "breakage.json"), "w", encoding="utf-8"), indent=1)
     for b in breakage:
         print("dry run, would drop to Listed: %s %s (%s%s; issues %s)" % (b["id"], b["version"], b["route"],
               ", %d people on %s MPC OS %s" % (b["people"], b["device"], b["os"]) if b["route"] == "reports" else "",

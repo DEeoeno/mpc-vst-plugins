@@ -3,7 +3,7 @@ title: Release workflow
 nav: Workflow
 tile: false
 order: 30
-summary: The path from a working build to a tested, checksummed release, and how to get it listed in the catalog.
+summary: The path from a working build to a tested, checksummed release, and how to get it listed in the catalog: plugins, controller scripts, launcher apps and alternative OSes.
 ---
 
 Develop on your PC, test on the device once, and let a workflow package the zip people install. The order matters because the device is somebody's live setup.
@@ -181,9 +181,18 @@ Add a `tested.json` at the root of your repo's default branch to show it on the 
 The catalog is a list of plugins you point it at. It reads versions, links and checksums from your GitHub releases, so you never edit it for a new version. You can write the entry yourself, as below, or [have your AI agent do it](#2-list-it-in-the-catalog).
 
 ### What can be listed
-- **Open source**, or with public source and a license that limits use, such as non-commercial. Limited-use plugins carry a *Restricted use* badge.
+There are three ways to be listed. The full rules are in the [listing policy](https://github.com/open-mpc/mpc-vst-plugins/blob/main/docs/POLICY.md).
+
+| Your plugin | How it is listed |
+|---|---|
+| **Open source**, or public source with a license that limits use, such as non-commercial (shown as *Restricted use*) | In the catalog: the steps below |
+| **Free, source kept private** | In the catalog, marked **Closed source**, with a warning before each install. See [Free closed-source plugins](#free-closed-source-plugins) |
+| **Paid**, or free closed-source that does not qualify | A link to your own page under **Other sources**. Nothing is hosted or installed |
+
+For an open-source entry you need:
+
 - **A GitHub repo** with the source and a license file.
-- **A release zip** built with this repo's `tools/release.py` (or its workflow) for 32-bit ARM MPC OS devices, with a version like `1.2.0`.
+- **A release zip** built with this repo's `tools/release.py` (or its workflow), for Gen1 and the Force (32-bit), Gen2 (64-bit) or both, with a version like `1.2.0`.
 - **No closed binaries**, and nothing that ships Akai's own skins or files. Do not include sound content you have no right to share.
 
 > Does your plugin need the user's own firmware to build, so that a built zip would contain someone else's code or ROMs? Then you can't publish a release. See [Plugins that can't ship a zip](#plugins-that-can-t-ship-a-zip) below.
@@ -211,12 +220,12 @@ Open a pull request to [mpc-vst-plugins](https://github.com/open-mpc/mpc-vst-plu
 | Field | Notes |
 |---|---|
 | `id` | Lowercase letters, digits and hyphens. The file name must match. Never changes. |
-| `kind` | `instrument` or `effect` |
+| `kind` | `instrument`, `effect` or `addin`. A MIDI plugin is an `instrument` with `"role": "midi"` |
 | `license` | An SPDX id such as `MIT` or `GPL-3.0-only` |
 | `source_available` | `true` if the license is not on the open-source list but the source is public. Shows the *Restricted use* badge. |
 | `style` | One of the fixed styles for your kind in [`catalog/styles.json`](https://github.com/open-mpc/mpc-vst-plugins/blob/main/catalog/styles.json), such as `polysynth`, `sampler-rompler`, `drum-machine`, `reverb` or `delay`. Required. |
 | `tags` | 2 to 8 tags from [`catalog/tags.json`](https://github.com/open-mpc/mpc-vst-plugins/blob/main/catalog/tags.json): what it is (`granular`, `tape-echo`), what it sounds like (`pads`, `drums`), its character (`lo-fi`, `ambient`), what inspired it (`tr-808`), what it is built on (`airwindows`). Don't repeat the kind or style. CI refuses a tag not in the file and names the spelling to use; if none fits, add yours to the right group in the same PR. Required. |
-| `screenshot` | Optional. An `https://` link to an image, shown at the top of your card; see [Screenshots](#screenshots). |
+| `screenshot` | Required for a new plugin. An `https://` link to an image, shown at the top of your card; see [Screenshots](#screenshots). |
 | `homepage` | Optional link |
 | `asset_pattern` | Optional. Which release file to use. The default is `*-mpc-armv7.zip`. |
 | `collection` | Optional. The id of a `catalog/collections/<id>.json` for your repo, so several plugins show as one card. Needed when one repo lists more than 5 plugins by the same author; see [catalog/README.md](https://github.com/open-mpc/mpc-vst-plugins/blob/main/catalog/README.md#many-plugins-from-one-repo-a-collection). |
@@ -252,14 +261,101 @@ Some plugins compile the user's own firmware into the plugin. Their build contai
 
 Your repo needs an open-source license and a root `LICENSE` file, a one-command build script and a `vX.Y.Z` git tag that contains it. Never put a `*-mpc-armv7.zip` on a GitHub release; the nightly build flags it. The pull request adds the same registry file with `"distribution": "build-yourself"` and three extra fields: `requires_user_files`, `build` and, for a build that installs several plugins, `components`. The [catalog README](https://github.com/open-mpc/mpc-vst-plugins/blob/main/catalog/README.md#if-your-plugin-cant-publish-a-zip-build-yourself) has a complete example.
 
+### Free closed-source plugins
+An instrument or effect you give away without publishing its source can be installed from the Plugin Manager and the website, on MPC OS 3.10.1 and later.
+
+- **Release** an Akai SDK zip (`*-mpc-sdk.zip`) on a public GitHub repo. The repo may hold no source. You ship no install script: the catalog adds its own.
+- **Submit it yourself**, from the account that owns the release repo, as `catalog/closed/<id>.json` with `"source": "closed"`, a `LicenseRef-...` license and `"min_os": "3.10.1"`.
+- **Track record:** two or more plugins in the catalog, a public release of yours at least 2 months old, or a maintainer vouching for you. Otherwise you start with one.
+- **Support:** have issues enabled or a contact link, and fix a break from an MPC OS update within 30 days.
+- Licensed code must allow closed distribution (no GPL or AGPL code without permission), and no firmware, ROMs or samples you lack the rights to.
+
+OpenMPC may audit a closed plugin at any time. Every condition is in the [listing policy](https://github.com/open-mpc/mpc-vst-plugins/blob/main/docs/POLICY.md#free-closed-source-plugins-in-plugin-manager-adopted-2026-12-13).
+
 ### Keeping it working
 Keep the `uid`, the `.so` name and the catalog id fixed, and follow the [versioning rules](#versions) above. To pull a bad release, open a pull request adding `"<id>@<version>"` to `catalog/yanked.json`. It stays listed as yanked and is never offered as the latest.
 
+### Quality bar
+
+Anyone can list a plugin that fits the policy. To keep the catalog useful as it grows, each entry has to stand on its own:
+
+- **It does something of its own.** A plugin that differs from a sibling by a preset, a colour or a name is a variant, not a new plugin. Put variants inside the one entry (a preset bank or a skin option), or ask the reviewer about a collection.
+- **It is described properly.** A pinned screenshot, a plain summary of what it does, and a note of the device and system version you tested on. An entry with no "tested on" note is listed as untested and shows that way.
+- **No duplicates.** Search the catalog before you open the pull request for the same plugin under another name or developer. If yours is a fork or a port of someone else's work, credit the original in the summary or README.
+- **A reviewer may ask for changes** before listing. That is a request about the plugin, never about you.
+
+### How many at once
+
+Large drops are welcome. Reviewers check each one, so a big set may take more than a week to get through.
+
+- **At least 10 new plugins per developer are merged in any 7 days**, oldest pull request first, and more when the reviewers have time. Open as many as you like: the rest are reviewed in turn, so nothing is closed or lost.
+- **Sending a large set?** An issue first helps: the reviewers can agree an order, or a collection card, with you.
+- **The website's front pages show variety.** New This Week and the default sorts group by developer so no one developer fills a page, and rankings go by evidence (tested, Works for me, likes), not by how many plugins someone has.
+
 ### Rules of the road
-This is community software that runs as root on people's devices. Say what the plugin does, keep the source public, and fix release problems quickly. Maintainers may remove a plugin that is unsafe or misleading.
+This is community software that runs as root on people's devices. Say what the plugin does, say whether its source is public, and fix release problems quickly. Maintainers may remove a plugin that is unsafe or misleading.
 
 ### A desktop tool, not a plugin?
 A tool that runs on the user's computer next to an MPC (not a plugin, nothing installed on the device by the catalog) is listed on the **Companion apps** tab: add an entry to `catalog/apps.json` with your repo and, per platform, a pattern for the release asset: the nightly build then fills in the links, version and checksums from your newest stable release. See `catalog/README.md`.
+
+## List other things in the catalog
+Plugins are not the only thing the catalog lists. Controller scripts, launcher apps and alternative OSes have their own pages on the site and their own file in the catalog repo. Each has the same two routes: an agent that does the checking and drafting, or the steps by hand. The rules and every field are in [docs/ADDING_TO_THE_CATALOG.md](https://github.com/open-mpc/mpc-vst-plugins/blob/main/docs/ADDING_TO_THE_CATALOG.md) and [docs/CATALOG_SPEC.md](https://github.com/open-mpc/mpc-vst-plugins/blob/main/docs/CATALOG_SPEC.md).
+
+These three kinds are pinned by hand: the entry holds the release zip's address and sha256, so a new release is a pull request and a maintainer reads each one. The device test and the pull request are yours on either route. An agent never invents a device report.
+
+### A controller script
+A script that teaches MPC OS **3.11 or later** a MIDI controller: a `.ini` and the Lua file it names, installed by the Plugin Manager into `Devices/` in MPC Documents. Only unsigned, readable scripts are listed: no `checksum` line in the `.ini` (MPC runs it when UNVERIFIED CONTROLLER SCRIPTS is on), and the Lua is the source people can read. A script runs in MPC's sandboxed Lua, with no files, network or programs.
+
+**With an AI agent (recommended).** Clone [mpc-vst-plugins](https://github.com/open-mpc/mpc-vst-plugins), open the agent in that folder and paste:
+
+```
+I want to list my MPC controller script in the Open MPC catalog.
+
+My script folder or repo: <path or you/your-script-repo>
+Version: <1.0.0>
+The controller it is for: <name>
+
+Use the catalog-add-entry skill (.claude/skills/catalog-add-entry/SKILL.md) and
+docs/ADDING_TO_THE_CATALOG.md, section "A controller script". Do this, in order,
+and stop to ask me before you push, tag, release or open a pull request:
+
+1. Check my folder: one .ini ([info] with device, script and scriptVersion, no
+   checksum line) and the .lua it names, plain file names, no sub-folders.
+   Tell me what is wrong; do not guess.
+2. Package it with tools/package_controller.py --version <version> and show me
+   the output and the zip's SHA-256.
+3. Tell me to attach the zip to a GitHub release (tag v<version>) in my repo.
+   Do not make the release unless I ask you to.
+4. Tell me exactly how to test it on my MPC (MPC OS 3.11 or later: copy the
+   folder into Devices/, turn UNVERIFIED CONTROLLER SCRIPTS off and on, use the
+   controller, remove the folder) and wait for my results. Write the "tested"
+   report only from what I tell you. Never invent one.
+5. Write the entry in catalog/controllers.json (plain words, no manufacturer
+   logos), run tools/controllers_check.py and the unit tests, show me the diff,
+   and when I say so, fork, push and open one pull request with only that entry.
+```
+
+**By hand.**
+1. Put your `.ini` and `.lua` in one folder. The `.ini` starts with `[info]` and has `device`, `script` (the `.lua` file name) and `scriptVersion`, and no `checksum`. File names use letters, digits, `-`, `_` and `+`.
+2. In a clone of mpc-vst-plugins run `python3 tools/package_controller.py YourScript --version 1.0.0`. It checks the folder, writes the zip and prints the sha256 and an entry skeleton.
+3. Attach the zip to a GitHub release (tag `v1.0.0`) in your repo.
+4. Test it on a real MPC on 3.11 or later: copy the folder into `Devices/` in MPC Documents (`Force Documents` on a Force), turn UNVERIFIED CONTROLLER SCRIPTS off and on, plug the controller in and use it, then remove the folder.
+5. Add the entry to `catalog/controllers.json`: title, one-line summary, author, licence, repo, release page, version, `works_with` (the controllers, as the `.ini` names them), the zip's `download` url and sha256, `install` (`{"type": "controller", "folder", "script", "min_os": "3.11"}`), and a `tested` report: who, when, the version, the MPC OS and model, the controller, and that you covered `install`, `normal-use` and `uninstall`.
+6. Run `python3 tools/controllers_check.py` and `cd tools && python3 -m unittest test_catalog`, then open a pull request.
+
+### A launcher app
+An app MPC OS **3.11 or later** starts from the Launchers page of the Mode menu: a folder with `launcher.json` and your program. The Plugin Manager installs it into `Launchers/` on the internal drive. The entry goes in `catalog/device_apps.json` with `"kind": "tool"`.
+
+**With an AI agent (recommended).** Same start: clone mpc-vst-plugins, open the agent in it and paste the controller prompt above with these changes: say "launcher app" for "controller script"; in step 1 check that the zip's one folder holds `launcher.json` (`name`, `file32`, `file64`) and the program, and that anything the app installs outside its folder has an `uninstall.sh` in the folder that undoes it; in step 2 the entry is a `kind: "tool"` system in `catalog/device_apps.json` (`install` with `type: "launcher"`, `folder` and `min_os`, an `uninstall` line, `user_data.writes_outside`, `flags` for root or a network service) and the check is `tools/device_apps_check.py`. Never let it set `flags_reviewed`: a maintainer does.
+
+**By hand.**
+1. Build a release zip with exactly one folder, named like `install.folder`, with `launcher.json` at its top. Add an `uninstall.sh` there if the app installs anything outside the folder. If it replaces a catalog add-in, list that add-in's id in `install.conflicts` so the Manager refuses to install both.
+2. Attach the zip to a GitHub release and note its sha256 (`sha256sum file.zip`).
+3. Test on a real MPC on 3.11 or later: install from the zip, run the app from the Launchers page, remove it. The report covers `first-run`, `normal-use` and `uninstall`.
+4. Add the entry (the fields are in `CATALOG_SPEC.md`, "Launcher apps: kind tool"), run `python3 tools/device_apps_check.py`, and open a pull request.
+
+### An alternative OS
+A standalone system that takes the stock MPC app's place at boot. It is listed with its reviewed warnings and a download link; the Plugin Manager does not install it. The entry goes in `catalog/device_apps.json` without a `kind`, and it has the strictest rules: the stock firmware versions it starts on (with the stock binary's hash), nothing written to the root filesystem, a documented way to skip it at boot, stock user data left alone, and every risky behaviour (root, kernel modules, USB gadget changes, network services) declared and reviewed by a maintainer. Read `CATALOG_SPEC.md`, "Alternative OS", first; an agent follows the same prompt with those rules. Open a pull request and expect a maintainer to read the zip against the entry.
 
 ## After the release
 The catalog finds new releases by itself every night, so there is nothing to submit. A failed release is explained in an issue on the [catalog repository](https://github.com/open-mpc/mpc-vst-plugins/issues) (see [What happens next](#3-what-happens-next)).

@@ -54,7 +54,7 @@ const SHELVES = [
   {id: 'midi', label: 'MIDI', art: 'steps', c: '#2fae8f', desc: 'Sequencers, arps and generators that play other tracks.'},
   {id: 'addin', label: 'Addins', art: 'chain', c: '#3b82d6', desc: 'Libraries MPC loads at start that extend MPC OS.'},
   {id: 'sounds', label: 'Sounds', art: 'sample', desc: 'Expansions, patterns, arps and chord progressions.', soon: true},
-  {id: 'controllers', label: 'Controllers', art: 'pads', desc: 'Controller scripts and MIDI Control scenes.', soon: true},
+  {id: 'controllers', label: 'Controllers', art: 'pads', c: '#d6609a', desc: 'Controller scripts for MPC OS 3.11: a .ini and a Lua file, installed by the Plugin Manager.', ctl: true},
   {id: 'apps', label: 'Apps', art: 'screen', c: '#8b6fd6', desc: 'Apps that take the MPC app\u2019s place, started from the Launchers menu.', sys: true}
 ];
 const SOON_STYLES = {
@@ -121,6 +121,7 @@ const ICON = {
   check: '<svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>',
   down: '<svg viewBox="0 0 16 16"><path d="M8 2v9M4 7.5l4 4 4-4M3 14h10" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>',
   heart: '<svg viewBox="0 0 16 16"><path d="M8 14s-5.5-3.4-5.5-7.2A3 3 0 0 1 8 4.6a3 3 0 0 1 5.5 2.2C13.5 10.6 8 14 8 14z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
+  share: '<svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   bm: '<svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z" fill="currentColor"/></svg>',
   bmo: '<svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z" fill="none" stroke="currentColor" stroke-width="2"/></svg>'
 };
@@ -160,7 +161,15 @@ function thumb(e) {
   const T = D.thumb, s = Math.floor(e.t / T.per), i = e.t % T.per;
   const inSheet = Math.min(T.per, (D.entries.filter(x => x.t >= 0).length) - s * T.per);
   const rows = Math.ceil(inSheet / T.cols), c = i % T.cols, r = Math.floor(i / T.cols);
-  return `<div class="th" style="background-image:url(${BASE}sheets/s${s}.jpg);background-size:${T.cols * 100}% ${rows * 100}%;background-position:${c / (T.cols - 1) * 100}% ${rows > 1 ? r / (rows - 1) * 100 : 0}%"></div>`;
+  return `<div class="th" style="background-image:url(${BASE}sheets/s${s}.jpg${PMD ? '' : '?v=' + encodeURIComponent(D.generated || '')});background-size:${T.cols * 100}% ${rows * 100}%;background-position:${c / (T.cols - 1) * 100}% ${rows > 1 ? r / (rows - 1) * 100 : 0}%"></div>`;
+}
+
+// A card's or the detail page's picture: the sheet's small thumbnail at once, the sharp WebP over it as it loads (as the classic page
+// loaded each screenshot). The Manager's page has no such files and keeps the sheet.
+function sharp(e) {
+  const t = thumb(e);
+  if (PMD || !e || e.t < 0) return t;
+  return t.replace('></div>', `><img src="${BASE}shots/${esc(e.id)}.webp?v=${encodeURIComponent(D.generated || '')}" alt="Screenshot of ${esc(e.n)}" loading="lazy" decoding="async" onerror="this.remove()"></div>`);
 }
 
 function evidence(e, short) {
@@ -174,28 +183,39 @@ function evidence(e, short) {
   if (!short && e.iss) parts.push(`<i title="Open issues on GitHub">${e.iss} open issue${e.iss > 1 ? 's' : ''}</i>`);
   if (e.cpu) parts.push(`<i class="${e.cpu === 'FAIL' ? 'warn' : ''}" title="CPU bench">CPU ${({PASS: 'light', WARN: 'medium', FAIL: 'heavy'})[e.cpu]}</i>`);
   if (e.bm.includes('screenshot') || e.bm.includes('skin')) parts.push('<i class="warn">Incomplete</i>');
+  for (const f of flagNames(e)) parts.push(`<i class="warn" title="Found in the binary by the release check; not reviewed">${esc(f)}</i>`);
   parts.push(`<i title="Downloads, all versions">${ICON.down}${kfmt(e.dl)}</i>`);
   return `<div class="ev">${parts.join('')}</div>`;
 }
 
-const bmBtn = id => `<button class="bmk" type="button" data-bm="${esc(id)}" aria-pressed="${bookmarks.has(id)}" aria-label="Bookmark">${bookmarks.has(id) ? ICON.bm : ICON.bmo}</button>`;
+// Share: the plugin's share page, p/<id>.html, carries the preview tags that Telegram, Slack and the like read (a #p- hash cannot).
+const shareBtn = (id, name) => PMD ? '' : `<button class="shr" type="button" data-share="${esc(id)}" aria-label="Copy the link to ${esc(name)}" title="Copy link">${ICON.share}</button>`;
+const bmBtn = (id, name) => `<button class="bmk" type="button" data-bm="${esc(id)}" aria-pressed="${bookmarks.has(id)}" aria-label="Bookmark${name ? ' ' + esc(name) : ''}">${bookmarks.has(id) ? ICON.bm : ICON.bmo}</button>`;
+
+// Closed source has its own purple, as on the classic page (.tag.closed): over the picture on a card, `inline` in rows, lists and the detail page.
+const closedBadge = (e, inline) => e && e.src === 'closed' ? `<span class="badge closed${inline ? ' inline' : ''}" title="The code is private: nobody outside the developer can read or rebuild it">Closed source</span>` : '';
+// The same words as docs/CLOSED_SOURCE.md, the classic page and device.js (tools/test_catalog_browse.py compares them).
+const CLOSED_WARNING = 'The code of these plugins is private: nobody outside the developer can read or rebuild it. OpenMPC checks the file\'s checksum and the plugin\'s branding, and lists the risky system calls it finds, but has not reviewed what the plugin does. A plugin runs inside MPC with full access to the device and your projects. Only install plugins from developers you trust.';
+const FLAG_LABELS = {'network': 'Uses the network', 'runs programs': 'Runs programs', 'changes the system': 'Changes the system', 'loads code at runtime': 'Loads code at runtime'};
+const flagNames = e => (e.fl || []).map(f => FLAG_LABELS[f] || f);
+const closedWarn = e => e.src !== 'closed' ? '' : `<details class="closedwarn"><summary>Private code, not reviewed. Only install from developers you trust.${e.fl && e.fl.length ? ` <b>${esc(flagNames(e).join(', '))}.</b>` : ''} <u>More</u></summary><p>${esc(CLOSED_WARNING)}</p>${PMD ? '' : '<p>Needs MPC OS 3.10.1 or later with External Plugin Support on.</p>'}</details>`;
 
 function card(e) {
-  return `<article class="card">${e.src === 'closed' ? '<span class="badge">Closed source</span>' : e.tier === 'experimental' ? '<span class="badge amber">Experimental</span>' : ''}
-  <a href="#p-${esc(e.id)}">${thumb(e)}<div class="body"><h4 class="nm">${esc(e.n)}</h4><p class="by">by ${esc(e.a)}${PMD ? PMD.mark(e) : ''}</p>
-  <p class="meta"><span class="dot" style="background:${styleColor(e.st)}"></span>${esc(styleLabel[e.k + ':' + e.st] || e.st)} · ${kindLabel[e.k]}</p></div>${evidence(e, true)}</a>${bmBtn(e.id)}</article>`;
+  return `<article class="card">${e.src === 'closed' ? closedBadge(e) : e.tier === 'experimental' ? '<span class="badge amber">Experimental</span>' : ''}
+  <a href="#p-${esc(e.id)}">${sharp(e)}<div class="body"><h4 class="nm">${esc(e.n)}</h4><p class="by">by ${esc(e.a)}${PMD ? PMD.mark(e) : ''}</p>
+  <p class="meta"><span class="dot" style="background:${styleColor(e.st)}"></span>${esc(styleLabel[e.k + ':' + e.st] || e.st)} · ${kindLabel[e.k]}</p></div>${evidence(e, true)}</a>${shareBtn(e.id, e.n)}${bmBtn(e.id, e.n)}</article>`;
 }
 function collCard(c, members) {
   const lead = members.slice().sort((a, b) => score(b) - score(a) || b.dl - a.dl)[0];
   const dl = members.reduce((s, m) => s + m.dl, 0);
   const wf = members.reduce((s, m) => s + m.wf, 0), lk = members.reduce((s, m) => s + likes(m), 0);
-  return `<article class="card coll stack"><a href="#c-${esc(c.id)}">${thumb(lead)}<div class="body"><h4 class="nm">${esc(c.title)}</h4><p class="by">by ${esc(c.author)}</p>
+  return `<article class="card coll stack"><a href="#c-${esc(c.id)}">${sharp(lead)}<div class="body"><h4 class="nm">${esc(c.title)}</h4><p class="by">by ${esc(c.author)}</p>
   <p class="meta"><span class="dot" style="background:var(--ink)"></span>Collection · ${members.length} of ${c.members.length} plugins</p></div>
   <div class="ev">${lead && lead.vo.length ? `<i class="ok">${ICON.check}Tested members</i>` : '<i>Not tested</i>'}${wf ? `<i class="ok">${wf} working</i>` : ''}${lk ? `<i class="lk">${ICON.heart}${lk}</i>` : ''}<i>Updated ${ago(c.updated)}</i><i>${ICON.down}${kfmt(dl)}</i></div></a></article>`;
 }
 function row(e) {
-  return `<a class="row" href="#p-${esc(e.id)}">${thumb(e)}<div><div class="nm">${esc(e.n)}</div><div class="by">by ${esc(e.a)}${PMD ? PMD.mark(e) : ''}</div></div>
-  <div class="by hide">${esc(styleLabel[e.k + ':' + e.st] || e.st)} · ${kindLabel[e.k]}</div><div class="hide">${evidence(e, true)}</div>${bmBtn(e.id)}</a>`;
+  return `<a class="row" href="#p-${esc(e.id)}">${thumb(e)}<div><div class="nm">${esc(e.n)}</div><div class="by">by ${esc(e.a)}${PMD ? PMD.mark(e) : ''}</div>${closedBadge(e, true)}</div>
+  <div class="by hide">${esc(styleLabel[e.k + ':' + e.st] || e.st)} · ${kindLabel[e.k]}</div><div class="hide">${evidence(e, true)}</div>${bmBtn(e.id, e.n)}</a>`;
 }
 
 /* filtering, sorting, author spreading */
@@ -272,6 +292,7 @@ function supportPill() {   // the chip beside Support on the current site's menu
 function dlMenu(e) {
   if (PMD) return PMD.action(e);   // on an MPC: this MPC's Install / Update / Remove, not downloads
   const o = e.dl_opts || [];
+  if (!o.length && e.src === 'closed') return e.repo ? `<a class="btn" href="https://github.com/${esc(e.repo)}/releases">Releases</a>` : '';   // no older-OS zip for these
   if (!o.length) return e.url ? `<a class="btn" href="${esc(e.url)}">Download zip</a>` : '';
   if (o.length === 1) return `<a class="btn" href="${esc(o[0].url)}" title="${esc(o[0].tip || '')}">Download zip</a>`;
   return `<details class="dlmenu"><summary class="btn">Download</summary><div class="dlpop">${o.map(x => `<a href="${esc(x.url)}" title="${esc(x.tip || '')}"><b>${esc(x.main)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</a>`).join('')}</div></details>`;
@@ -279,17 +300,17 @@ function dlMenu(e) {
 document.addEventListener('click', ev => document.querySelectorAll('details.dlmenu[open]').forEach(d => { if (!d.contains(ev.target)) d.open = false; }));
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape') document.querySelectorAll('details.dlmenu[open]').forEach(d => { d.open = false; }); });
 function tipBtn(url, who) {
-  return url ? `<a class="btn tipbtn" href="${esc(url)}" rel="noopener" title="Tip ${esc(who)} (opens their tip page)">☕ Tip</a>` : '';
+  return url ? `<a class="btn tipbtn" href="${esc(url)}" rel="noopener" title="Tip ${esc(who)} (opens their tip page)"><span aria-hidden="true">☕</span> Tip</a>` : '';
 }
 function nav(cur) {
-  const n = k => k === 'apps' ? sysList().length : E.filter(e => e.k === k && fits(e) && e.tier !== 'experimental').length;
+  const n = k => k === 'apps' ? sysList().length : k === 'controllers' ? ctlList().length : E.filter(e => e.k === k && fits(e) && e.tier !== 'experimental').length;
   const link = (h, label, extra = '') => `<a href="#${h}"${cur === h ? ' aria-current="page"' : ''}>${label}${extra}</a>`;
   $('#nav').innerHTML = (PMD ? PMD.nav(link) : '') + (PMD ? '<h2>Discover</h2>' : '<h2>Browse</h2>') + link('overview', 'Overview') +
     link('all', 'All Plugins', `<span class="n">${E.filter(e => fits(e) && e.tier !== 'experimental').length}</span>`) +
     SHELVES.map(s => link('shelf-' + s.id, s.label, s.soon ? '<span class="soon">3.11</span>' : `<span class="n">${n(s.id)}</span>`)).join('') +
     ((D.apps || []).length ? link('companion', 'Companion Apps', `<span class="n">${D.apps.length}</span>`) : '') +
-    (PMD ? '' : '<h2>Yours</h2>' + link('bookmarks', 'Bookmarks', `<span class="n">${bookmarks.size}</span>`) + link('saved', 'Saved Filters', `<span class="n">${store.get('saved', []).length}</span>`) + link('following', 'Following', `<span class="n">${follows.size + pfollows().length}</span>`) ) +
     '<h2>Community</h2>' + link('developers', 'Developers', `<span class="n">${devs.length}</span>`) + link('news', 'News') + link('forum', 'Forum') +
+    (PMD ? '' : '<h2>Yours</h2>' + link('bookmarks', 'Bookmarks', `<span class="n">${bookmarks.size}</span>`) + link('saved', 'Saved Filters', `<span class="n">${store.get('saved', []).length}</span>`) + link('following', 'Following', `<span class="n">${follows.size + pfollows().length}</span>`) ) +
     '<h2>Guides</h2>' + (D.pages || []).map(g => link('guide-' + g.slug, esc(g.nav))).join('');
   supportPill();
 }
@@ -315,25 +336,35 @@ async function guidePage(h) {
   if (el) { for (let n = el; n; n = n.parentElement) if (n.tagName === 'DETAILS') n.open = true; el.scrollIntoView(); }
 }
 
+/* One card for the apps (alternative OS) and the companion apps, built like a plugin card: picture, name, developer, one meta line, a short summary,
+   the buttons, and everything else (flags, facts, checksum) folded under "Details". Works for me and likes will show here when the community service
+   accepts app ids (APP_SIGNALS). */
+const APP_SIGNALS = false;
+function appCard(o) {
+  const det = [o.warn && o.warn.length ? `<div class="chips">${o.warn.map(w => `<span class="tagp warn">${esc(w)}</span>`).join('')}</div>` : '',
+    o.rows && o.rows.length ? `<dl class="facts">${o.rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : '', o.sha ? `<p class="sum">sha256 <code>${esc(o.sha)}</code></p>` : ''].filter(Boolean).join('');
+  const flags = o.warn && o.warn.length ? `${o.warn.length} flag${o.warn.length === 1 ? '' : 's'} to read` : '';
+  return `<article class="card appc">${o.shot ? `<a class="th" href="${esc(o.shot)}" aria-label="${esc(o.title)} screenshot"><img src="${esc(o.shot)}" alt="" loading="lazy"></a>` : '<div class="th none"></div>'}
+    <div class="body"><h4 class="nm">${esc(o.title)}</h4><p class="by">by ${esc(o.author)}</p>
+    <p class="meta"><span class="dot" style="background:${o.dot || 'var(--ink)'}"></span>${esc(o.kind)}${o.version ? ' · v' + esc(o.version) : ''}</p>
+    <p class="asum">${esc(o.summary)}</p></div>
+    <div class="ev"><i class="${o.tested ? 'ok' : ''}">${o.tested ? ICON.check + 'Tested ' + esc(o.tested) : 'Not tested'}</i>${flags ? `<i class="warnnote">${esc(flags)}</i>` : ''}${o.lic ? `<i>${esc(o.lic)}</i>` : ''}</div>
+    <div class="abtns">${o.buttons.map((b, i) => `<a class="btn${i ? '' : ' primary'}" href="${esc(b[1])}" rel="noopener">${esc(b[0])}</a>`).join('')}</div>
+    ${det ? `<details class="adet"><summary>Details${flags ? ' and flags' : ''}</summary>${det}</details>` : ''}</article>`;
+}
 let appPlat = '';
 function companion() {
   crumbs([['Overview', 'overview'], ['Companion Apps', 'companion']]);
   const names = D.platformNames || {}, apps = D.apps || [];
   const plats = Object.keys(names).filter(p => apps.some(a => a.platforms.includes(p)));
   const list = apps.filter(a => !appPlat || a.platforms.includes(appPlat));
-  const card = a => {
-    const files = a.downloads.length ? a.downloads : [{label: 'Download from GitHub', url: a.release}];
-    const rows = [a.version ? ['Version', a.version] : null, a.tested ? ['Tested', `${a.tested.device}, ${a.tested.os}`] : null, a.needs ? ['Needs', a.needs.join(', ')] : null].filter(Boolean);
-    return `<article class="acard">${a.screenshot ? `<a class="ashot" href="${esc(a.screenshot)}"><img src="${esc(a.screenshot)}" alt="${esc(a.title)} screenshot" loading="lazy"></a>` : ''}
-      <h3>${esc(a.title)}</h3><p class="by">by ${esc(a.author)}</p>
-      <div class="chips"><span class="tagp">Companion app</span><span class="tagp">${esc(a.license)}</span>${a.platforms.map(p => `<span class="tagp">${esc(names[p] || p)}</span>`).join('')}</div>
-      <p>${esc(a.summary)}</p>
-      ${rows.length ? `<dl class="facts">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}
-      <div class="btns">${files.map((f, i) => `<a class="btn${i ? '' : ' primary'}" href="${esc(f.url)}" rel="noopener">${esc(f.label)}</a>`).join('')}<a class="btn" href="${esc(a.release)}" rel="noopener">Release page</a><a class="btn" href="https://github.com/${esc(a.repo)}" rel="noopener">Source</a></div></article>`;
-  };
+  const card = a => appCard({title: a.title, author: a.author, shot: a.screenshot, kind: 'Companion app · ' + a.platforms.map(p => names[p] || p).join(', '), version: a.version, summary: a.summary, lic: a.license,
+    tested: a.tested ? (a.tested.device.length > 26 ? a.tested.device.slice(0, 24) + '…' : a.tested.device) : '', dot: 'var(--accent)', rows: [a.needs ? ['Needs', a.needs.join(', ')] : null, a.tested ? ['Tested', `${a.tested.device}, ${a.tested.os}`] : null].filter(Boolean),
+    buttons: [...(a.downloads.length ? a.downloads : [{label: 'Download from GitHub', url: a.release}]).slice(0, 1).map(f => [f.label, f.url]), ['Release page', a.release]]});
   $('#view').innerHTML = `<div class="head"><div><h1>Companion Apps</h1><p class="lead">Desktop and phone apps for use alongside a standalone MPC. They run on your computer or phone, not on the MPC, and are not installed by the Plugin Manager.</p></div></div>
     <div class="seg" role="group" aria-label="Platform"><button type="button" data-aplat="" aria-pressed="${!appPlat}">All</button>${plats.map(p => `<button type="button" data-aplat="${p}" aria-pressed="${appPlat === p}">${esc(names[p])}</button>`).join('')}</div>
-    <div class="agrid">${list.length ? list.map(card).join('') : '<p class="empty">No companion apps for this platform yet.</p>'}</div>`;
+    <div class="cgrid">${list.length ? list.map(card).join('') : '<p class="empty">No companion apps for this platform yet.</p>'}</div>
+    <p class="note">Made an app for your computer or phone? <a href="workflow.html#a-desktop-tool-not-a-plugin">How to list it</a>.</p>`;
 }
 /* Device patches (catalog/patches.json): community patches that change the device itself, listed read-only; each has its own guide. They sit at the foot of
    the Addins shelf (both change how MPC behaves), apart from the addin cards and under their own warning: a patch is run by hand, not installed by Plugin Manager. */
@@ -363,29 +394,27 @@ function patches() {
 function overview() {
   crumbs([]);
   const live = E.filter(e => fits(e) && e.tier !== 'experimental');
-  // New this week, grouped by drop: one tile per developer per day.
+  // New this week: one tile per developer for the whole week (a developer's days are not split into two tiles).
   const recent = live.filter(e => days(e.ad) <= 7).sort((a, b) => b.ad.localeCompare(a.ad));
   const drops = [], key = {};
-  for (const e of recent) { const k = e.a + '|' + e.ad; if (!key[k]) { key[k] = {a: e.a, d: e.ad, m: []}; drops.push(key[k]); } key[k].m.push(e); }
+  for (const e of recent) { const k = e.a; if (!key[k]) { key[k] = {a: e.a, d: e.ad, m: []}; drops.push(key[k]); } key[k].m.push(e); }
+  drops.sort((a, b) => b.d.localeCompare(a.d) || b.m.length - a.m.length);
   const dropTile = g => g.m.length === 1 ? card(g.m[0]) :
-    `<a class="drop" href="#dev-${esc(slug(g.a))}"><div class="mosaic">${g.m.slice(0, 4).map(thumb).join('')}</div><div class="body"><h4 class="nm">${esc(g.a)} added ${g.m.length}</h4><p>${esc([...new Set(g.m.map(x => kindLabel[x.k].toLowerCase() + 's'))].join(' and '))}, ${ago(g.d)}</p><p>${esc(g.m.slice(0, 3).map(x => x.n).join(', '))}${g.m.length > 3 ? ' …' : ''}</p></div></a>`;
+    `<a class="drop" href="#dev-${esc(slug(g.a))}"><div class="mosaic">${g.m.slice(0, 4).map(thumb).join('')}</div><div class="body"><h4 class="nm">${esc(g.a)} added ${g.m.length}</h4><p>${esc([...new Set(g.m.map(x => kindLabel[x.k].toLowerCase() + 's'))].join(' and '))}, ${new Set(g.m.map(x => x.ad)).size > 1 ? 'latest ' + ago(g.d) : ago(g.d)}</p><p>${esc(g.m.slice(0, 3).map(x => x.n).join(', '))}${g.m.length > 3 ? ' …' : ''}</p></div></a>`;
   const picks = spread(sorted(live.filter(e => e.ft || (score(e) >= 3 && e.dl > 300)), 'rec')).slice(0, 10);
   const trending = spread(sorted(live.filter(e => e.rc || e.rl), 'trend')).slice(0, 10);
   const updated = spread(sorted(live.filter(e => days(e.up) <= 21 && e.up !== e.ad), 'upd')).slice(0, 12);
-  $('#view').innerHTML = `${PMD ? PMD.home() : ''}<section class="hero"><div><h1>Free, Community‑Provided Features for MPC Standalone</h1>
-    <p class="lead">Instruments, effects, MIDI tools and addins for MPC and Force, with sounds, controller scripts and apps next. Every entry is checked by the catalog and installs from the Plugin Manager.</p>
-    </div>
-</section>
+  $('#view').innerHTML = `${PMD ? PMD.home() : ''}<p class="kicker">Free, community‑provided features for MPC Standalone</p>
     <div class="pads"><a class="spad" href="#all" style="--c:#f1f0ec"><div class="top">${art('sliders')}<span class="c">${live.length}</span></div><div><b>All Plugins</b><p>Every kind in one list, with filters and sorts.</p></div></a>${SHELVES.map(s => shelfTile(s)).join('')}</div>
     ${(D.apps || []).length ? `<p class="strip"><b>Companion Apps</b> Desktop and phone apps that work alongside your MPC. <a href="#companion">See the ${D.apps.length}</a></p>` : ''}
     <h3>Picks <small>Featured, or the best evidence: device tests, Works for me and likes</small><a href="#all">See all</a></h3><div class="rail">${picks.map(card).join('')}</div>
     ${trending.length ? `<h3>Trending <small>Works for me reports and likes from the last 7 days; a report counts more than a like</small></h3><div class="rail">${trending.map(card).join('')}</div>` : ''}
-    <h3>New This Week <small>${recent.length} plugins in ${drops.length} drops; a developer's batch is one tile</small></h3><div class="rail">${drops.map(dropTile).join('')}</div>
+    <h3>New This Week <small>${recent.length} plugins from ${drops.length} developers; each developer is one tile</small></h3><div class="rail">${drops.map(dropTile).join('')}</div>
     <h3>Recently Updated <small>At most two in a row from one developer</small></h3><div class="rail">${updated.map(card).join('')}</div>
     <h3>Starter Packs <small>Example packs, picked automatically for this prototype</small></h3><div class="tiles">${packs().map(p => `<a class="tile" href="#pack-${p.id}"><div class="art">${art(p.art)}</div><div class="cap"><b>${esc(p.title)}</b><span class="c">${p.m.length}</span><p>${esc(p.desc)}</p></div></a>`).join('')}</div>`;
 }
 function shelfTile(s) {
-  const n = s.soon ? 0 : s.sys ? sysList().length : E.filter(e => e.k === s.id && fits(e) && e.tier !== 'experimental').length;
+  const n = s.soon ? 0 : s.sys ? sysList().length : s.ctl ? ctlList().length : E.filter(e => e.k === s.id && fits(e) && e.tier !== 'experimental').length;
   return `<a class="spad${s.soon ? ' off' : ''}" href="#shelf-${s.id}" style="${s.c ? '--c:' + s.c : ''}"><div class="top">${art(s.art)}<span class="c">${s.soon ? '3.11' : n}</span></div><div><b>${s.label}</b><p>${s.desc}</p></div></a>`;
 }
 function packs() {
@@ -402,33 +431,49 @@ function packs() {
 /* Apps: alternative OS (catalog/device_apps.json), apps that run on the device's own system and take the MPC app's place */
 const sysFits = x => x.device === 'mpc-sample' ? devices.includes('sample') : devices.includes('gen1') || devices.includes('gen2');
 const sysList = () => (D.systems || []).filter(sysFits);
+/* Controllers: controller scripts (catalog/controllers.json), a .ini and the Lua it names; MPC OS 3.11 and later, on the standalone MPCs and Force */
+const ctlList = () => devices.includes('gen1') || devices.includes('gen2') ? (D.controllers || []) : [];
+function controllersShelf(s) {
+  const list = ctlList(), hidden = (D.controllers || []).length - list.length;
+  const card = x => {
+    const t = x.tested, i = x.install || {};
+    const rows = [['Works with', (x.works_with || []).join(', ')], ['Needs', `MPC OS ${i.min_os || '3.11'} or later, with UNVERIFIED CONTROLLER SCRIPTS on`],
+      x.models ? ['Made for', x.models.join(', ')] : null, t ? ['Tested', `${t.version} by ${t.by} on ${t.device}, MPC OS ${t.firmware}, with ${t.controller}, ${t.date}`] : null,
+      ['Installs to', `Devices/${i.folder || ''} in MPC Documents (Force Documents on a Force)`], ['Uninstall', 'Remove it in the Plugin Manager, or delete that folder']].filter(Boolean);
+    return appCard({title: x.title, author: x.author, shot: x.screenshot, kind: 'Controller script', version: x.version, summary: x.summary, lic: x.license,
+      tested: t ? t.device || t.version : '', dot: '#d6609a', warn: [], rows, sha: x.download.sha256,
+      buttons: [['Download', x.download.url], ...(x.docs ? [['Guide', x.docs]] : []), ['Release page', x.release]]});
+  };
+  $('#view').innerHTML = `<div class="head"><div><h1>${s.label}</h1><p class="lead">Scripts that teach MPC OS 3.11 a MIDI controller: pads, faders and lights mapped to the MPC. Install them from the Plugin Manager on the device, or download the zip and copy its folder into Devices. A script runs in MPC's sandboxed Lua, with no files, network or programs, but MPC skips it unless UNVERIFIED CONTROLLER SCRIPTS is on.</p></div></div>
+    <div class="cgrid">${list.length ? list.map(card).join('') : `<p class="empty">No controller scripts for ${devLabel()} yet.</p>`}</div>
+    ${hidden ? `<p class="note">${hidden} more for other devices. Change My Devices at the top to see ${hidden === 1 ? 'it' : 'them'}.</p>` : ''}
+    <p class="note" id="submit-controller">Written a controller script? <a href="workflow.html#a-controller-script">How to list it</a>: package it, test it on an MPC running 3.11 or later, and open a pull request. A coding agent can do the checking and drafting for you.</p>`;
+}
 function appsShelf(s) {
   const all = D.systems || [], list = sysList(), hidden = all.length - list.length;
   const card = x => {
     const warn = [...(x.flags && x.flags.root ? ['Runs as root'] : []), ...(x.flags && x.flags.kernel_modules ? ['Loads kernel modules'] : []), ...(x.flags && x.flags.usb_gadget ? ['Changes the USB gadget'] : []),
       ...((x.flags && x.flags.network) || []).map(n => `Network service on port ${n.port} (${n.auth ? 'with auth' : 'no auth'}): ${n.purpose}`)];
     const t = x.tested;
-    const rows = [['Version', x.version], x.models ? ['Runs on', x.models.join(', ')] : null, ['Stock firmware', (x.stock_firmware || []).map(f => f.version).join(', ')],
-      t ? ['Tested', `${t.version} by ${t.by} on ${t.device ? t.device + ', ' : ''}stock ${t.firmware}, ${t.date}`] : null, x.boot_skip ? ['Skip at boot', x.boot_skip] : null, x.uninstall ? ['Uninstall', x.uninstall] : null,
+    const rows = [x.models ? ['Runs on', x.models.join(', ')] : null, x.stock_firmware ? ['Stock firmware', x.stock_firmware.map(f => f.version).join(', ')] : x.install ? ['Needs', `MPC OS ${x.install.min_os} or later`] : null,
+      t ? ['Tested', `${t.version} by ${t.by} on ${t.device ? t.device + ', ' : ''}${x.kind === 'tool' ? 'MPC OS' : 'stock'} ${t.firmware}, ${t.date}`] : null, x.boot_skip ? ['Skip at boot', x.boot_skip] : null, x.uninstall ? ['Uninstall', x.uninstall] : null,
       ['Writes outside its folder', x.writes_outside.join(', ') || 'nothing'], x.bundled_plugins ? ['Bundled plugins', x.bundled_plugins.map(b => `${b.id} ${b.version}`).join(', ')] : null,
       warn.length && x.flags_reviewed ? ['Flags reviewed', `${x.flags_reviewed.by}, ${x.flags_reviewed.date}`] : null].filter(Boolean);
-    return `<article class="acard">${x.screenshot ? `<a class="ashot" href="${esc(x.screenshot)}"><img src="${esc(x.screenshot)}" alt="${esc(x.title)} screenshot" loading="lazy"></a>` : ''}
-      <h3>${esc(x.title)}</h3><p class="by">by ${esc(x.author)}</p>
-      <div class="chips"><span class="tagp">${x.device === 'mpc-sample' ? 'MPC Sample OS' : 'Alternative OS'}</span><span class="tagp">${esc(x.license)}</span>${warn.map(w => `<span class="tagp warn">${esc(w)}</span>`).join('')}</div>
-      <p>${esc(x.summary)}</p>
-      <dl class="facts">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
-      <div class="btns"><a class="btn primary" href="${esc(x.download.url)}" rel="noopener">Download</a>${x.docs ? `<a class="btn" href="${esc(x.docs)}" rel="noopener">Install guide</a>` : ''}<a class="btn" href="${esc(x.release)}" rel="noopener">Release page</a></div>
-      <details class="vers"><summary>Checksum (sha256)</summary><code>${esc(x.download.sha256)}</code></details></article>`;
+    return appCard({title: x.title, author: x.author, shot: x.screenshot, kind: x.device === 'mpc-sample' ? 'MPC Sample OS' : x.kind === 'tool' ? 'Launcher app' : 'Alternative OS', version: x.version, summary: x.summary, lic: x.license,
+      tested: t ? t.device || t.version : '', dot: '#8a6bd6', warn, rows, sha: x.download.sha256,
+      buttons: [['Download', x.download.url], ...(x.docs ? [['Install guide', x.docs]] : []), ['Release page', x.release]]});
   };
-  $('#view').innerHTML = `<div class="head"><div><h1>${s.label}</h1><p class="lead">Apps that run on the device's own system and take the MPC app's place while they run; restart the MPC and the stock app is back. The catalog installs none of them: each card shows the reviewed flags, what it writes and how to undo it before you download.</p></div></div>
-    <div class="agrid">${list.length ? list.map(card).join('') : `<p class="empty">Nothing for ${devLabel()} yet.</p>`}</div>
-    ${hidden ? `<p class="note">${hidden} more for other devices. Change My Devices at the top to see ${hidden === 1 ? 'it' : 'them'}.</p>` : ''}`;
+  $('#view').innerHTML = `<div class="head"><div><h1>${s.label}</h1><p class="lead">Apps for the device's own system, shown as MPC's launcher tiles. An alternative OS takes the MPC app's place while it runs; restart the MPC and the stock app is back. A launcher app runs beside it. The site installs none of them: each card shows the reviewed flags, what it writes and how to undo it before you download. The Plugin Manager installs the launcher apps (it checks the sha256 first).</p></div></div>
+    <div class="cgrid">${list.length ? list.map(card).join('') : `<p class="empty">Nothing for ${devLabel()} yet.</p>`}</div>
+    ${hidden ? `<p class="note">${hidden} more for other devices. Change My Devices at the top to see ${hidden === 1 ? 'it' : 'them'}.</p>` : ''}
+    <p class="note">Made a launcher app, or an alternative OS? <a href="workflow.html#a-launcher-app">How to list a launcher app</a> (the Plugin Manager installs it) or <a href="workflow.html#an-alternative-os">an alternative OS</a> (listed with its warnings).</p>`;
 }
 function shelf(id) {
   const s = SHELVES.find(x => x.id === id);
   if (!s) return overview();
   crumbs([['Overview', 'overview'], [s.label, 'shelf-' + id]]);
   if (s.sys) return appsShelf(s);
+  if (s.ctl) return controllersShelf(s);
   if (s.soon) {
     $('#view').innerHTML = `<h1>${s.label}</h1><p class="lead">${s.desc} MPC OS 3.11 reads these in the formats of Akai's SDK; the catalog will list and install them like plugins. No entries yet.</p>
       <div class="tiles">${SOON_STYLES[id].map(([l, a]) => `<div class="tile off"><div class="art">${art(a)}</div><div class="cap"><b>${tc(l)}</b><span class="c">0</span></div></div>`).join('')}</div>
@@ -504,28 +549,32 @@ function plugin(id) {
   const more = spread(sorted(E.filter(x => x.a === e.a && x.id !== e.id && x.tier !== 'experimental'), 'rec')).slice(0, 8);
   const similar = spread(sorted(E.filter(x => x.st === e.st && x.k === e.k && x.a !== e.a && fits(x) && x.tier !== 'experimental'), 'rec')).slice(0, 8);
   $('#view').innerHTML = `<div class="detail"><div>
-    <h1>${esc(e.n)}</h1><p class="lead">by <a href="#dev-${esc(slug(e.a))}">${esc(e.a)}</a> · ${esc(styleLabel[e.k + ':' + e.st] || e.st)} ${kindLabel[e.k].toLowerCase()}${e.src === 'closed' ? ' · closed source' : ''}${e.col && colls[e.col] ? ` · in <a href="#c-${esc(e.col)}">${esc(colls[e.col].title)}</a>` : ''}</p>
-    <div class="shot">${thumb(e)}</div>
+    <h1>${esc(e.n)}</h1><p class="lead">by <a href="#dev-${esc(slug(e.a))}">${esc(e.a)}</a> · ${esc(styleLabel[e.k + ':' + e.st] || e.st)} ${kindLabel[e.k].toLowerCase()}${e.col && colls[e.col] ? ` · in <a href="#c-${esc(e.col)}">${esc(colls[e.col].title)}</a>` : ''}${e.src === 'closed' ? ' ' + closedBadge(e, true) : ''}</p>
+    <div class="shot">${sharp(e)}</div>
     <p>${esc(e.sum)}</p>
     <div class="chips">${e.tg.map(t => `<button type="button" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}</div>
     <h3>What's New in ${esc(e.ver)} <small>${esc(e.up || '')}, ${ago(e.up)}</small></h3>
     ${notesHtml(e.notes)}
-    <h3>Community</h3><div id="community"><p class="loading">Loading reports…</p></div>
+    <details class="comm"><summary><h3>Community</h3></summary><div id="community"><p class="loading">Loading reports…</p></div></details>
     <h3>Versions and issues</h3><div id="ghsum"></div><div class="scroll"><table id="vtable"><thead><tr><th>Version</th><th>Released</th><th>Downloads</th><th>Working</th><th>Issues</th></tr></thead><tbody>${e.hist.map(h => `<tr data-v="${esc(h.v)}"><td>${esc(h.v)}</td><td>${esc(h.d || '')}</td><td>${kfmt(h.dl || 0)}</td><td class="wk"></td><td class="is"></td></tr>`).join('')}</tbody></table></div>
   </div><div>
-    <div class="btns">${PMD ? '' : `<button class="btn primary" type="button" data-install="${esc(e.id)}">Send to my MPC</button>`}${dlMenu(e)}${tipBtn(e.tip, e.a)}<button class="btn" type="button" data-bm="${esc(e.id)}" aria-pressed="${bookmarks.has(e.id)}">${bookmarks.has(e.id) ? 'Bookmarked' : 'Bookmark'}</button>${followBtn(e.id)}</div>
-    <p class="note signnote">Updates: <b>Follow</b> puts new releases in your personal feed (needs a sign-in), or add <a href="${FEED}${esc(e.id)}.xml">this plugin's own feed</a> to any feed reader, no account.</p>
-    <div class="panel"><h4>Evidence</h4><dl class="facts">
-      <dt>Tested</dt><dd>${g.map(x => e.vo.includes(x) ? `<b style="color:var(--good)">${deviceLabel[x]} ✓</b>` : `${deviceLabel[x]}: not yet`).join(' · ')}</dd>
-      <dt>Works for me</dt><dd>${wfCount(e) ? `<b style="color:var(--good)">${wfCount(e)} ${wfCount(e) === 1 ? 'person' : 'people'}</b> report it working${e.wfv ? `, ${e.wfv} on ${esc(e.ver)}` : ', none yet on ' + esc(e.ver)}` : 'No reports yet'}</dd>
-      <dt>Report</dt><dd>${PMD ? PMD.report(e) : `<button class="btn" type="button" data-report="${esc(e.id)}">${myReports(e.id).length ? 'Reported ✓' : 'Works for me'}</button>`} <small style="color:var(--muted)">A community report, not hardware verification.</small></dd>
-      <dt>Likes</dt><dd><button class="like" type="button" data-like="${esc(e.id)}" aria-pressed="${liked.has(e.id)}">${ICON.heart}<span>${likes(e)}</span></button></dd>
+    ${closedWarn(e)}<div class="acts"><div class="main">${PMD ? '' : `<button class="btn primary" type="button" data-install="${esc(e.id)}">Send to my MPC</button>`}${dlMenu(e)}</div>
+      <div class="sec">${tipBtn(e.tip, e.a)}<button class="btn" type="button" data-bm="${esc(e.id)}" aria-pressed="${bookmarks.has(e.id)}">${bookmarks.has(e.id) ? 'Bookmarked' : 'Bookmark'}</button>${followBtn(e.id)}${PMD ? '' : `<button class="btn" type="button" data-share="${esc(e.id)}">Copy link</button>`}</div></div>
+    <p class="note signnote">Follow adds new releases to your feed (sign in), or use <a href="${FEED}${esc(e.id)}.xml">this plugin's own feed</a> in any feed reader.</p>
+    <div class="panel ev"><h4>Evidence</h4>
+      <div class="sigs">
+        <div><span class="k">Tested</span><span class="v">${g.map(x => e.vo.includes(x) ? `<b class="ok">${deviceLabel[x]} ✓</b>` : `<span class="no">${deviceLabel[x]}: not yet</span>`).join('')}</span></div>
+        <div><span class="k">Works for me</span><span class="v">${wfCount(e) ? `<b class="ok">${wfCount(e)}</b> ${wfCount(e) === 1 ? 'person' : 'people'}` : '<span class="no">No reports yet</span>'}</span>${wfCount(e) ? `<span class="s">${e.wfv ? e.wfv + ' on ' + esc(e.ver) : 'none yet on ' + esc(e.ver)}</span>` : ''}</div>
+        <div><span class="k">Likes</span><span class="v"><button class="like" type="button" data-like="${esc(e.id)}" aria-pressed="${liked.has(e.id)}">${ICON.heart}<span>${likes(e)}</span></button></span></div>
+      </div>
+      <div class="rep">${PMD ? PMD.report(e) : `<button class="btn" type="button" data-report="${esc(e.id)}">${myReports(e.id).length ? 'Reported ✓' : 'Works for me'}</button>`}<small>A community report, not hardware verification.</small></div>
+      <details class="evmore"><summary>Details</summary><dl class="facts">
       <dt>Kept up</dt><dd>Updated ${ago(e.up)}, ${e.iss} open issue${e.iss === 1 ? '' : 's'}${e.arch ? ', repo archived' : ''}</dd>
       <dt>CPU</dt><dd>${e.cpu ? ({PASS: 'Light', WARN: 'Medium', FAIL: 'Heavy'})[e.cpu] + ' (bench)' : 'No bench figure yet'}</dd>
       <dt>Downloads</dt><dd>${e.dl.toLocaleString()} across all versions</dd>
       <dt>Builds</dt><dd>${e.g2 ? 'Gen1 and Gen2' : g.includes('sample') ? 'MPC Sample' : 'Gen1 only'}${e.min_os ? ', MPC OS ' + esc(e.min_os) + '+' : ''}</dd>
-      <dt>Licence</dt><dd>${esc(e.lic)}${e.repo ? ` · <a href="https://github.com/${esc(e.repo)}">source</a>` : ''}</dd>
-    </dl>${miss.length ? `<h4 style="margin-top:16px">To Improve This Listing</h4><ul class="miss">${miss.map(b => `<li>${esc(D.bar[b] || b)}</li>`).join('')}</ul>` : ''}</div>
+      <dt>Licence</dt><dd>${esc(e.lic)}${e.repo ? ` · <a href="https://github.com/${esc(e.repo)}${e.src === 'closed' ? '/releases">releases' : '">source'}</a>` : ''}</dd>
+    </dl></details>${miss.length ? `<div class="improve"><h5>To improve this listing</h5><ul class="miss">${miss.map(b => `<li>${esc(D.bar[b] || b)}</li>`).join('')}</ul></div>` : ''}</div>
   </div></div>
   ${more.length ? `<h3>More from ${esc(e.a)}<a href="#dev-${esc(slug(e.a))}">All ${E.filter(x => x.a === e.a).length}</a></h3><div class="rail">${more.map(card).join('')}</div>` : ''}
   ${similar.length ? `<h3>Other ${esc(tc(styleLabel[e.k + ':' + e.st] || e.st))} Plugins</h3><div class="rail">${similar.map(card).join('')}</div>` : ''}`;
@@ -668,7 +717,7 @@ function route() {
   else if (h === 'bookmarks') { crumbs([['Bookmarks', 'bookmarks']]); listPage('Bookmarks', [...bookmarks], 'Nothing bookmarked yet. Use the ribbon on any card.'); }
   else if (h === 'following') followingPage();
   else if (h === 'saved') saved();
-  else if (h === 'news') planned('News', 'A static page from markdown in the repo: announcements, plus an automatic monthly “New in the catalog” post. The same text goes to Discord and the weekly email.');
+  else if (h === 'news') newsPage();
   else if (h === 'forum') planned('Forum', 'GitHub Discussions on the open-mpc organisation, one category per shelf, linked from every plugin page. Discord stays the chat.');
   else notFound();
   window.scrollTo(0, 0);
@@ -697,7 +746,7 @@ async function sigCall(method, path, body) {
   const t = await r.text(); let data = null; try { data = JSON.parse(t); } catch (e) { /* not JSON */ }
   return {status: r.status, data, token: r.headers.get('set-auth-token')};
 }
-const sigFailed = r => (r.data && r.data.error) || 'Something went wrong; try again later.';
+const sigFailed = r => (r.data && r.data.error) || ('The sign-in service answered with an error (' + r.status + '). Nothing was changed; try again in a minute.');
 let toastTimer = 0;
 function say(t) {
   let el = $('#toast'); if (!el) { el = document.createElement('div'); el.id = 'toast'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
@@ -735,8 +784,8 @@ function reportDialog(e, pre) {
 const pfollows = () => (me && me.follows) || [];
 const isFollowing = id => pfollows().includes(id);
 const collMembers = cid => E.filter(e => e.col === cid).map(e => e.id);
-const followBtn = id => `<button class="btn" type="button" data-pfollow="${esc(id)}" aria-pressed="${isFollowing(id)}" title="${isFollowing(id) ? 'New releases of this plugin are in your personal feed. Press to stop.' : 'Put new releases of this plugin in your personal feed.'}">${isFollowing(id) ? '🔔 Following' : '🔔 Follow'}</button>`;
-const followAllBtn = cid => { const ids = collMembers(cid), all = ids.length && ids.every(isFollowing); return `<button class="btn" type="button" data-cfollow="${esc(cid)}" aria-pressed="${all}" title="${all ? 'You follow every plugin in this collection. Press to stop following them all.' : 'Follow every plugin in this collection.'}">${all ? '🔔 Following all' : '🔔 Follow all'}</button>`; };
+const followBtn = id => `<button class="btn" type="button" data-pfollow="${esc(id)}" aria-pressed="${isFollowing(id)}" title="${isFollowing(id) ? 'New releases of this plugin are in your personal feed. Press to stop.' : 'Put new releases of this plugin in your personal feed.'}">${isFollowing(id) ? '<span aria-hidden="true">🔔</span> Following' : '<span aria-hidden="true">🔔</span> Follow'}</button>`;
+const followAllBtn = cid => { const ids = collMembers(cid), all = ids.length && ids.every(isFollowing); return `<button class="btn" type="button" data-cfollow="${esc(cid)}" aria-pressed="${all}" title="${all ? 'You follow every plugin in this collection. Press to stop following them all.' : 'Follow every plugin in this collection.'}">${all ? '<span aria-hidden="true">🔔</span> Following all' : '<span aria-hidden="true">🔔</span> Follow all'}</button>`; };
 async function setFollow(id, on) {
   const r = await sigCall(on ? 'POST' : 'DELETE', '/api/follow', {plugin: id});
   if (r.status !== 200) { say(sigFailed(r)); return false; }
@@ -769,7 +818,7 @@ function followingPage() {
       : '<p>You are not following any plugins yet. Press <b>Follow</b> on a plugin or a collection to put its new releases in your personal feed.</p>';
   $('#view').innerHTML = `<div class="head"><div><h1>Following</h1><p class="lead">Plugins by your account, developers in this browser.</p></div></div>
     <div class="notes feedbox"><h3 style="margin-top:0">My feed</h3>${feed}</div>
-    ${f.length ? `<h3>Plugins you follow <small>${f.length}</small></h3><ul class="mine">${sorted(f.map(id => byId[id]), 'name').map(e => `<li><a href="#p-${esc(e.id)}">${esc(e.n)}</a> <small>by ${esc(e.a)}</small> <button type="button" class="linkbtn" data-pfollow="${esc(e.id)}">Unfollow</button></li>`).join('')}</ul>` : ''}
+    ${f.length ? `<h3>Plugins you follow <small>${f.length}</small></h3><ul class="mine">${sorted(f.map(id => byId[id]), 'name').map(e => `<li><a href="#p-${esc(e.id)}">${esc(e.n)}</a> <small>by ${esc(e.a)}</small> ${closedBadge(e, true)} <button type="button" class="linkbtn" data-pfollow="${esc(e.id)}">Unfollow</button></li>`).join('')}</ul>` : ''}
     <h3>Developers you follow <small>this browser only</small></h3>
     ${devList.length ? `<div class="grid">${devList.map(card).join('')}</div>` : '<div class="empty">Follow a developer from their page to see their releases here.</div>'}`;
 }
@@ -923,6 +972,15 @@ document.addEventListener('click', ev => {
   const t = ev.target.closest('button, a');
   if (!t) { if (openMenu) { openMenu = ''; renderGrid(); } return; }
   const d = t.dataset;
+  if (d.share) {
+    ev.preventDefault();
+    const link = new URL('p/' + encodeURIComponent(d.share) + '.html', location.href).href, was = t.innerHTML, text = t.classList.contains('btn');
+    const done = () => { t.innerHTML = text ? 'Link copied' : ICON.check; setTimeout(() => { t.innerHTML = was; }, 2000); };
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) navigator.share({title: (byId[d.share] || {}).n, url: link}).catch(() => {});
+    else if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(done, () => prompt('Copy this link', link));
+    else prompt('Copy this link', link);
+    return;
+  }
   if (d.bm) { ev.preventDefault(); bookmarks.has(d.bm) ? bookmarks.delete(d.bm) : bookmarks.add(d.bm); store.set('bm', [...bookmarks]);
     const on = bookmarks.has(d.bm);
     for (const b of document.querySelectorAll(`[data-bm="${CSS.escape(d.bm)}"]`)) { b.setAttribute('aria-pressed', on); b.innerHTML = b.classList.contains('bmk') ? (on ? ICON.bm : ICON.bmo) : on ? 'Bookmarked' : 'Bookmark'; }
@@ -984,7 +1042,50 @@ document.addEventListener('keydown', ev => {
   if (ev.key === '/' && !/input|textarea|select/i.test(document.activeElement.tagName)) { ev.preventDefault(); $('#q').focus(); }
   if (ev.key === 'Escape' && openMenu) { openMenu = ''; renderGrid(); }
 });
-window.addEventListener('hashchange', () => { if (location.hash === '#all' && (F.q || F.kind || F.dev)) { nav('all'); renderGrid(); return; } if (!location.hash.startsWith('#all')) F = {...F0, view: F.view}; route(); });
+/* ---- News: the Plugin Manager's GitHub releases (what Discord gets too) plus the hand-written items of news.json; a collapsed bar on the main page ---- */
+const FB_URL = 'https://www.facebook.com/groups/openmpc', FB_UNTIL = '2027-02-28';   /* the Facebook group is promoted on the main page until this date */
+let newsItems = null;
+async function loadNews() {
+  if (newsItems) return newsItems;
+  let items = [];
+  try { const j = await (await fetch('news.json', {cache: 'no-cache'})).json(); items = (j.items || []).map(i => ({date: i.date, title: i.title, text: i.text || '', body: i.body || null, url: i.url || ''})); } catch (e) {}
+  try {
+    let rel = null; const k = 'pmNews1';
+    try { const c = JSON.parse(sessionStorage.getItem(k) || 'null'); if (c && Date.now() - c.t < 36e5) rel = c.r; } catch (e) {}
+    if (!rel) { rel = await (await fetch('https://api.github.com/repos/open-mpc/plugin-manager/releases?per_page=12')).json(); try { sessionStorage.setItem(k, JSON.stringify({t: Date.now(), r: rel})); } catch (e) {} }
+    for (const r of rel) {
+      if (r.draft || r.prerelease || !/^plugin-manager-g2-v/.test(r.tag_name)) continue;
+      const body = String(r.body || '').split(/\n+/).map(x => x.replace(/^[#>*\-\s]+/, '').trim()).filter(Boolean)[0] || '';
+      const blurb = /^(what.?s new|changes|release notes?)\b.{0,24}$/i.test(body) ? '' : body;   /* a heading alone says nothing */
+      items.push({date: r.published_at, title: 'Plugin Manager ' + r.tag_name.replace('plugin-manager-g2-v', ''), text: blurb.slice(0, 220), url: r.html_url});
+    }
+  } catch (e) {}
+  newsItems = items.filter(i => i.date && i.title).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  return newsItems;
+}
+const mdLite = t => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');   /* **bold** and [text](https://…) only */
+const newsFull = i => `<li class="full"><h2>${esc(i.title)} <span class="when">${esc(ago(i.date))}</span></h2>${(i.body || [i.text]).map(x => `<p>${mdLite(x)}</p>`).join('')}${i.url ? `<p><a href="${esc(i.url)}" target="_blank" rel="noopener">Open the release</a></p>` : ''}</li>`;
+const newsRow = i => `<li><a ${i.url ? `href="${esc(i.url)}" target="_blank" rel="noopener"` : ''}><b>${esc(i.title)}</b> <span class="when">${esc(ago(i.date))}</span></a>${i.text ? `<p>${esc(i.text)}</p>` : ''}</li>`;
+async function newsBar() {
+  const bar = $('#newsbar'), classic = $('#classicl');
+  if (!bar || !classic) return;                       /* the main site only, not the preview or an MPC's own page */
+  const items = await loadNews(), fb = Date.now() < Date.parse(FB_UNTIL);
+  if (!items.length && !fb) return;
+  const top = items.slice(0, 3);
+  bar.innerHTML = `<details><summary><span class="nl">News</span>${top.length ? `<span class="nh">${top.map(i => esc(i.title)).slice(0, 2).join(' · ')}</span>` : ''}<span class="nc">${items.length || ''}</span></summary>` +
+    `<ul>${top.map(newsRow).join('')}</ul><p class="nf"><a href="#news">All news</a> · <a href="classic.html">Use the classic layout</a></p></details>` +
+    (fb ? `<a class="fbs" href="${FB_URL}" target="_blank" rel="noopener">Open MPC is on Facebook: join the group</a>` : '');
+  newsShow();
+}
+function newsShow() { const bar = $('#newsbar'); if (bar && bar.innerHTML) bar.hidden = (decodeURIComponent(location.hash.slice(1)) || 'overview') !== 'overview'; }   /* the overview page only */
+async function newsPage() {
+  crumbs([['News', '']]);
+  $('#view').innerHTML = '<h1>News</h1><p class="lead">Plugin Manager releases and announcements. Also on <a href="https://discord.gg/sRRysZSgu3">Discord</a> and the <a href="' + FB_URL + '">Facebook group</a>.</p><p class="loading">Loading…</p>';
+  const items = await loadNews();
+  $('#view').querySelector('.loading').outerHTML = items.length ? '<ul class="newslist">' + items.map(newsFull).join('') + '</ul>' : '<div class="empty">No news yet.</div>';
+}
+
+window.addEventListener('hashchange', () => { newsShow();  if (location.hash === '#all' && (F.q || F.kind || F.dev)) { nav('all'); renderGrid(); return; } if (!location.hash.startsWith('#all')) F = {...F0, view: F.view}; route(); });
 addEventListener('claude:export', ev => ev.detail.setRows('#view', filtered().map(e => ({Name: e.n, Developer: e.a, Kind: kindLabel[e.k], Style: styleLabel[e.k + ':' + e.st] || e.st, Tested: e.vo.join(' ') || 'no', Updated: e.up, Downloads: e.dl}))));
 
 fetch(BASE + 'browse.json').then(r => r.json()).then(data => {
@@ -999,11 +1100,12 @@ fetch(BASE + 'browse.json').then(r => r.json()).then(data => {
   for (const d of Object.values(m)) { d.top = d.all.filter(e => e.t >= 0).sort((x, y) => score(y) - score(x) || y.dl - x.dl).slice(0, 3); delete d.all; }
   devs = Object.values(m).sort((a, b) => b.n - a.n || b.dl - a.dl);
   syncDev();
-  if (PMD) PMD.attach({setDevices(l) { devices = l; syncDev(); }, rerender() { route(); }, entry: id => byId[id], thumb, notes: notesHtml, ago, about: e => (styleLabel[e.k + ':' + e.st] || e.st) + ' · ' + kindLabel[e.k]});
+  if (PMD) PMD.attach({setDevices(l) { devices = l; syncDev(); }, rerender() { route(); }, entry: id => byId[id], thumb, closedBadge, notes: notesHtml, ago, about: e => (styleLabel[e.k + ':' + e.st] || e.st) + ' · ' + kindLabel[e.k]});
   $('#gen').textContent = new Date(today).toLocaleDateString(undefined, {day: 'numeric', month: 'short', year: 'numeric'});
   const boot = location.hash.slice(1);
   paintAcct();
   route();
+  newsBar();
   accountInit(boot);
 }).catch(err => { $('#view').innerHTML = '<p class="loading">Could not load the catalog index.</p>'; console.error(err); });
 }

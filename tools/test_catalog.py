@@ -15,6 +15,8 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import app_check  # noqa: E402
+import controllers_check  # noqa: E402
+import package_controller  # noqa: E402
 import device_apps_check  # noqa: E402
 import catalog_check  # noqa: E402
 import deps  # noqa: E402
@@ -998,6 +1000,57 @@ class BuildTest(Base):
         self.assertEqual([v["version"] for v in p["versions"]], ["1.1.0", "1.0.0"], problems)
         self.assertEqual(p["downloads"], 6)
         self.assertEqual(catalog_build.check_entry(dict(moved, previous_repos=["acme/new-home"])) != [], True)   # not its own repo
+
+    def test_a_checked_release_is_not_downloaded_again(self):
+        """A later build takes a release's check from <cache>/results: the same catalog, nothing downloaded. A replaced asset (a new id),
+        changed checking code and CATALOG_FULL each check the zip again."""
+        z1, z2 = self.build("1.0.0"), self.build("1.1.0")
+        cache, got = os.path.join(self.tmp, "cache"), []
+
+        class Counting(FakeGitHub):
+            def download(self, asset, dest):
+                got.append(asset["id"])
+                super().download(asset, dest)
+
+        def run(releases):
+            del got[:]
+            for n in os.listdir(cache) if os.path.isdir(cache) else []:
+                if n.endswith(".zip"):
+                    os.remove(os.path.join(cache, n))   # a new runner holds no zips, only the results
+            return catalog_build.build([self.ENTRY], Counting({"acme/test-synth": releases}, {1: z1, 2: z2, 3: z2}), cache, set())
+
+        both = [self.rel("v1.0.0", 1), self.rel("v1.1.0", 2)]
+        first = run(both)
+        self.assertEqual(sorted(got), [1, 2])
+        self.assertEqual([v["version"] for v in first[0]["plugins"][0]["versions"]], ["1.1.0", "1.0.0"], first[1])
+        again = run(both)
+        self.assertEqual(got, [])
+        self.assertEqual((again[0]["plugins"], again[1]), (first[0]["plugins"], first[1]))
+        run([self.rel("v1.0.0", 1), self.rel("v1.1.0", 3)])   # the newer release's zip was replaced
+        self.assertEqual(got, [3])
+        kept = catalog_build._TOOLS_HASH[:]
+        try:
+            catalog_build._TOOLS_HASH[:] = ["other checking code"]
+            run(both)
+            self.assertEqual(sorted(got), [1, 2])
+        finally:
+            catalog_build._TOOLS_HASH[:] = kept
+        os.environ["CATALOG_FULL"] = "1"
+        try:
+            run(both)
+            self.assertEqual(sorted(got), [1, 2])
+        finally:
+            del os.environ["CATALOG_FULL"]
+
+    def test_the_tools_hash_follows_every_file(self):
+        d = os.path.join(self.tmp, "t")
+        os.makedirs(os.path.join(d, "sub", "__pycache__"))
+        open(os.path.join(d, "a.py"), "w").write("x = 1\n")
+        first = catalog_build.tools_hash(d)
+        open(os.path.join(d, "sub", "__pycache__", "a.pyc"), "w").write("compiled")
+        self.assertEqual(catalog_build.tools_hash(d), first)
+        open(os.path.join(d, "sub", "rules.json"), "w").write("{}")
+        self.assertNotEqual(catalog_build.tools_hash(d), first)
 
     def escaped(self, version="1.0.0"):
         """A release zip as release.py wrote it before #1816: the folder's apostrophe XML-escaped in plugin-meta.xml's file=."""
@@ -2853,7 +2906,8 @@ class PagesTest(unittest.TestCase):
         self.assertNotIn('id="plugins-you-build-yourself"', inst)
         self.assertIn('href="build.html#plugins-you-build-yourself"', inst)   # a pointer, not the steps
         self.assertIn('id="with-termius-click-instead-of-type"', inst)
-        self.assertIn('id="mpc-os-3-10-1-or-later"', inst)
+        self.assertIn('id="mpc-os-3-11-or-later"', inst)
+        self.assertIn('id="mpc-os-3-10-1"', inst)
         self.assertIn('id="mpc-os-3-9-1-or-earlier"', inst)
         self.assertIn('id="the-desktop-installer-app"', inst)
         self.assertNotIn("setup.html", inst + build)
@@ -4652,6 +4706,156 @@ class AppResolveTest(unittest.TestCase):
         self.assertIn("needs 'release'", app_check.check(no_source)[0][0])
 
 
+class ControllersTest(unittest.TestCase):
+    """tools/controllers_check.py: controller scripts (catalog/controllers.json) that the Plugin Manager installs into Devices/."""
+
+    SHA = "ab" * 32
+
+    def entry(self, i="fx-pad", script="fxpad"):
+        return {"id": i, "title": "FX Pad", "summary": "Clip launching on the FX Pad.", "author": "Someone", "license": "MIT", "repo": "o/fx-pad",
+                "release": "https://github.com/o/fx-pad/releases/tag/v1.0.0", "version": "1.0.0", "works_with": ["FX Pad"],
+                "download": {"url": "https://github.com/o/fx-pad/releases/download/v1.0.0/fx-pad.zip", "sha256": self.SHA},
+                "install": {"type": "controller", "folder": "FXPad", "script": script, "min_os": "3.11"},
+                "tested": [{"by": "tester", "date": "2026-12-20", "version": "1.0.0", "firmware": "3.11.0.12", "device": "MPC Live III",
+                            "controller": "FX Pad (firmware 1.2)", "covered": ["install", "normal-use", "uninstall"]}],
+                "content": {"source_complete": True, "no_manufacturer_branding": True}}
+
+    def doc(self, *e):
+        return {"schema": 1, "controllers": list(e) or [self.entry()]}
+
+    def errs(self, doc):
+        return controllers_check.check(doc)[0]
+
+    def test_repo_file_and_valid_entry(self):
+        root = os.path.dirname(HERE)
+        self.assertEqual(controllers_check.check(json.load(open(os.path.join(root, "catalog", "controllers.json"))))[0], [])
+        self.assertEqual(self.errs(self.doc()), [])
+
+    def test_the_file_must_be_the_right_shape(self):
+        for bad in ({}, {"schema": 2, "controllers": []}, {"schema": 1}, []):
+            self.assertTrue(self.errs(bad), bad)
+
+    def test_required_pinned_and_https(self):
+        for k in ("title", "summary", "author", "license", "repo", "release", "version", "works_with"):
+            e = self.entry(); del e[k]
+            self.assertTrue(any("missing '%s'" % k in x for x in self.errs(self.doc(e))), k)
+        e = self.entry(); e["download"]["url"] = "http://x/y.zip"
+        self.assertTrue(any("download" in x for x in self.errs(self.doc(e))))
+        e = self.entry(); e["download"]["sha256"] = "AB" * 32
+        self.assertTrue(any("download" in x for x in self.errs(self.doc(e))))
+        e = self.entry(); e["works_with"] = []
+        self.assertTrue(any("works_with" in x for x in self.errs(self.doc(e))))
+
+    def test_install_block_names_plain_folder_and_script(self):
+        for bad in ({"type": "launcher"}, {"folder": "a b"}, {"folder": "../x"}, {"script": "x'y"}, {"min_os": "three"}, {"folder": ""}):
+            e = self.entry(); e["install"].update(bad)
+            self.assertTrue(any("install must be" in x for x in self.errs(self.doc(e))), bad)
+        e = self.entry(); del e["install"]
+        self.assertTrue(any("install must be" in x for x in self.errs(self.doc(e))))
+
+    def test_a_script_name_is_used_once_and_so_is_an_id_and_a_folder(self):
+        a, b = self.entry("fx-one", "same"), self.entry("fx-two", "same")
+        self.assertTrue(any("loads only one script" in x for x in self.errs(self.doc(a, b))))
+        c = self.entry("fx-one", "one"); d = self.entry("fx-two", "two")
+        self.assertTrue(any("folder 'FXPad'" in x for x in self.errs(self.doc(c, d))))
+        d["install"]["folder"] = "Other"
+        self.assertEqual(self.errs(self.doc(c, d)), [])
+        self.assertTrue(any("duplicate id" in x for x in self.errs(self.doc(c, self.entry("fx-one", "three")))))
+
+    def test_a_real_device_report_for_this_version_is_needed(self):
+        e = self.entry(); e["tested"] = []
+        self.assertTrue(any("tested needs" in x for x in self.errs(self.doc(e))))
+        e = self.entry(); e["tested"][0]["version"] = "0.9.0"
+        self.assertTrue(any("no complete device report" in x for x in self.errs(self.doc(e))))
+        e = self.entry(); e["tested"][0]["covered"] = ["install"]
+        self.assertTrue(any("covered is missing" in x for x in self.errs(self.doc(e))))
+        for k, v in (("firmware", "latest"), ("device", "A Toaster"), ("controller", "")):
+            e = self.entry(); e["tested"][0][k] = v
+            self.assertTrue(any("tested[0]" in x for x in self.errs(self.doc(e))), k)
+
+    def test_content_claims(self):
+        for k in ("source_complete", "no_manufacturer_branding"):
+            e = self.entry(); e["content"][k] = False
+            self.assertTrue(any("content.%s" % k in x for x in self.errs(self.doc(e))), k)
+        e = self.entry(); e["install"]["checksum"] = "ab" * 32
+        self.assertTrue(any("checksum" in x for x in self.errs(self.doc(e))))
+
+    def test_models_when_given_are_standalone_models(self):
+        e = self.entry(); e["models"] = ["MPC Live III", "Force"]
+        self.assertEqual(self.errs(self.doc(e)), [])
+        e["models"] = ["MPC Software"]
+        self.assertTrue(any("models" in x for x in self.errs(self.doc(e))))
+
+    def test_the_details_are_on_the_workflow_page_and_each_shelf_points_to_them(self):
+        root = os.path.dirname(HERE)
+        js = open(os.path.join(HERE, "catalog_proto", "app.js"), encoding="utf-8").read()
+        for anchor in ("a-controller-script", "a-launcher-app", "an-alternative-os", "a-desktop-tool-not-a-plugin"):
+            self.assertIn("workflow.html#" + anchor, js, anchor)
+        wf = open(os.path.join(root, "catalog", "pages", "workflow.md"), encoding="utf-8").read()
+        for need in ("### A controller script", "### A launcher app", "### An alternative OS", "### A desktop tool, not a plugin?", "package_controller.py", "controllers_check.py",
+                     "device_apps_check.py", "catalog-add-entry", "With an AI agent (recommended)", "UNVERIFIED CONTROLLER SCRIPTS"):
+            self.assertIn(need, wf, need)
+
+    def test_it_is_published_prechecked_and_in_the_browse_index(self):
+        import catalog_build, catalog_browse
+        self.assertIn("controllers.json", catalog_build.CATALOG_FILES)
+        listed = json.load(open(os.path.join(os.path.dirname(HERE), "catalog", "controllers.json"), encoding="utf-8"))["controllers"]
+        self.assertEqual([s["id"] for s in catalog_browse.controller_scripts()], [s["id"] for s in listed])
+        wf = open(os.path.join(os.path.dirname(HERE), ".github", "workflows", "catalog.yml"), encoding="utf-8").read()
+        self.assertIn("controllers_check.py", wf)
+
+
+class PackageControllerTest(unittest.TestCase):
+    """tools/package_controller.py: a script folder in, a reproducible zip and a catalog entry out, with the rules the Plugin Manager enforces."""
+
+    def folder(self, ini="[info]\ndevice=Pad One\nmanufacturer=Acme\nscript=pad.lua\nscriptVersion=1.0\n", lua="pad = {}\n", extra=()):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        open(os.path.join(d, "pad.ini"), "w").write(ini)
+        if lua is not None:
+            open(os.path.join(d, "pad.lua"), "w").write(lua)
+        for n in extra:
+            open(os.path.join(d, n), "w").write("x")
+        return d
+
+    def test_a_good_folder_packages_and_its_entry_passes_the_checker_once_filled_in(self):
+        d, out = self.folder(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out, True)
+        errs, (path, sha, entry) = package_controller.build(d, "PadOne", "1.0.0", out)
+        self.assertEqual(errs, [])
+        with zipfile.ZipFile(path) as z:
+            self.assertEqual(sorted(z.namelist()), ["PadOne/pad.ini", "PadOne/pad.lua"])
+        self.assertEqual(entry["install"], {"type": "controller", "folder": "PadOne", "script": "pad", "min_os": "3.11"})
+        self.assertEqual(entry["works_with"], ["Pad One"])
+        entry.update(title="Pad One", summary="Pads.", author="a", license="MIT", repo="o/p", release="https://github.com/o/p/releases/tag/v1.0.0")
+        entry["tested"][0].update(by="t", date="2026-12-22", device="MPC Live III")
+        self.assertEqual(controllers_check.check({"schema": 1, "controllers": [entry]})[0], [])
+        errs2, (path2, sha2, _) = package_controller.build(d, "PadOne", "1.0.0", out)
+        self.assertEqual(sha, sha2)   # reproducible
+
+    def test_what_is_refused(self):
+        bad = {
+            "a checksum line": self.folder(ini="[info]\ndevice=X\nscript=pad.lua\nscriptVersion=1.0\nchecksum=" + "ab" * 32 + "\n"),
+            "no script key": self.folder(ini="[info]\ndevice=X\nscriptVersion=1.0\n"),
+            "the lua missing": self.folder(lua=None),
+            "a script in another folder": self.folder(ini="[info]\ndevice=X\nscript=sub/pad.lua\nscriptVersion=1.0\n"),
+            "an upper-case extension": self.folder(ini="[info]\ndevice=X\nscript=pad.LUA\nscriptVersion=1.0\n"),
+            "binary Lua": self.folder(lua="a\0b"),
+            "a space in the script name": None,
+        }
+        for why, d in bad.items():
+            if d:
+                self.assertTrue(package_controller.inspect(d)[0], why)
+        d = self.folder(ini="[info]\ndevice=X\nscript=my pad.lua\nscriptVersion=1.0\n", lua=None)
+        open(os.path.join(d, "my pad.lua"), "w").write("x = 1")
+        self.assertTrue(any("letters, digits" in e for e in package_controller.inspect(d)[0]))
+        d2 = self.folder()
+        os.mkdir(os.path.join(d2, "sub"))
+        self.assertTrue(any("sub-folders" in e for e in package_controller.inspect(d2)[0]))
+        self.assertTrue(package_controller.build(self.folder(), "Bad Name", "1.0.0", tempfile.mkdtemp())[0])
+        self.assertTrue(package_controller.build(self.folder(), "PadOne", "1.0", tempfile.mkdtemp())[0])
+
+
 class AltOsTest(unittest.TestCase):
     """tools/device_apps_check.py and the Apps tab (MPC Sample OS / Apps): entry requirements agreed in issue #958."""
 
@@ -4711,6 +4915,50 @@ class AltOsTest(unittest.TestCase):
         self.assertEqual(self.errs(d), [])
         d = self.doc(); del d["systems"][0]["flags"]["usb_gadget"]
         self.assertTrue(any("flags must say" in x for x in self.errs(d)))
+
+    def tool(self):
+        """A launcher tool (the Plugin Manager's own entry has this shape): beside the stock app, installed by the Plugin Manager."""
+        return {"schema": 1, "systems": [{
+            "kind": "tool", "id": "test-tool", "title": "Test Tool", "device": "mpc", "models": ["MPC Live III", "Force"], "summary": "A tool.",
+            "author": "Someone", "license": "MIT", "repo": "o/test-tool", "release": "https://github.com/o/test-tool/releases/tag/v1.0.0", "version": "1.0.0",
+            "download": {"url": "https://github.com/o/test-tool/releases/download/v1.0.0/test-tool.zip", "sha256": self.SHA},
+            "install": {"type": "launcher", "folder": "test-tool", "min_os": "3.11"},
+            "uninstall": "Delete the test-tool folder from Launchers.",
+            "tested": [{"by": "tester", "date": "2026-12-22", "version": "1.0.0", "firmware": "3.11.0.12", "device": "MPC Live III",
+                        "covered": ["first-run", "normal-use", "uninstall"]}],
+            "user_data": {"changes_stock_data": False, "writes_outside": ["/data/mpc-addins/test-tool"]},
+            "content": {"source_complete": True, "third_party_cleared": True, "no_manufacturer_branding": True},
+            "flags": {"root": False, "kernel_modules": False, "usb_gadget": False, "network": []}}]}
+
+    def test_a_tool_replaces_nothing_and_is_installed_by_the_manager(self):
+        self.assertEqual(self.errs(self.tool()), [])
+        d = self.tool(); del d["systems"][0]["install"]
+        self.assertTrue(any("install must be" in x for x in self.errs(d)))
+        for bad in ({"type": "launcher", "folder": "Bad Folder", "min_os": "3.11"}, {"type": "launcher", "folder": "t", "min_os": "newest"}, {"type": "script", "folder": "t", "min_os": "3.11"}):
+            d = self.tool(); d["systems"][0]["install"] = bad
+            self.assertTrue(any("install must be" in x for x in self.errs(d)), bad)
+        d = self.tool(); d["systems"][0]["boot_skip"] = "x"
+        self.assertTrue(any("for an alternative OS" in x for x in self.errs(d)))
+        d = self.tool(); d["systems"][0]["tested"][0]["covered"].remove("first-run")
+        self.assertTrue(any("missing first-run" in x for x in self.errs(d)))
+        d = self.tool(); del d["systems"][0]["uninstall"]
+        self.assertIn("systems[0]: missing 'uninstall'", self.errs(d))
+        d = self.tool(); d["systems"][0]["kind"] = "plugin"
+        self.assertTrue(any("kind must be" in x for x in self.errs(d)))
+        d = self.tool(); d["systems"][0]["install"]["conflicts"] = ["pm-app"]
+        self.assertEqual(self.errs(d), [])
+        for bad in ("pm-app", ["Bad Id"], [3]):
+            d = self.tool(); d["systems"][0]["install"]["conflicts"] = bad
+            self.assertTrue(any("install.conflicts" in x for x in self.errs(d)), bad)
+        # the content, user data and review rules are the same as for an alternative OS
+        d = self.tool(); d["systems"][0]["content"]["source_complete"] = False
+        self.assertTrue(any("source_complete" in x for x in self.errs(d)))
+        d = self.tool(); d["systems"][0]["flags"]["root"] = True
+        self.assertTrue(any("flags_reviewed" in x for x in self.errs(d)))
+
+    def test_an_alternative_os_is_never_installed(self):
+        d = self.doc(); d["systems"][0]["install"] = {"type": "launcher", "folder": "test-os", "min_os": "3.11"}
+        self.assertTrue(any("never installed" in x for x in self.errs(d)))
 
     def test_bundled_plugins_are_pinned_catalog_entries(self):
         d = self.doc(); d["systems"][0]["bundled_plugins"] = [{"id": "no-such-plugin", "version": "1.0.0", "sha256": self.SHA}]
@@ -5354,6 +5602,71 @@ class MinOsInstallerTest(unittest.TestCase):
     def test_no_min_os_means_no_check(self):
         rc, err = self.run_installer("", "3.9.1")
         self.assertNotIn("needs MPC OS", err)
+
+
+class QualityBarTest(Base):
+    """tools/catalog_quality.py and the pre-check's rows for a new entry."""
+    def setUp(self):
+        super().setUp()
+        import catalog_precheck
+        import catalog_quality
+        self.pc, self.q = catalog_precheck, catalog_quality
+
+    def entry(self, id="rotorz", **kw):
+        e = {"id": id, "name": id.title(), "author": "Acme", "repo": "acme/" + id, "kind": "effect", "style": "modulation",
+             "screenshot": "https://raw.githubusercontent.com/acme/%s/v1.0.0/a.png" % id,
+             "summary": "A spinning horn and drum speaker cabinet with two microphones."}
+        e.update(kw)
+        return e
+
+    def rows(self, e, others=(), recent=()):
+        return self.pc.quality_rows(e, list(others), list(recent))
+
+    def test_a_clean_new_entry_has_no_rows(self):
+        other = self.entry("echo", summary="A tape delay with three heads.", style="delay")
+        self.assertEqual(self.rows(self.entry(), [other]), ([], []))
+
+    def test_no_screenshot_fails_except_for_an_addin(self):
+        self.assertEqual(self.rows(self.entry(screenshot=""))[0][0][0], self.pc.FAIL)
+        self.assertEqual(self.rows(self.entry(screenshot="", kind="addin"))[0], [])
+
+    def test_the_same_name_or_screenshot_fails(self):
+        for other in (self.entry("other", name="ROTORZ", summary="x"), self.entry("other", screenshot=self.entry()["screenshot"], summary="x")):
+            rows, _ = self.rows(self.entry(), [other])
+            self.assertEqual([l for l, _ in rows], [self.pc.FAIL], rows)
+
+    def test_a_similar_entry_of_the_same_style_is_shown(self):
+        other = self.entry("whirlz", summary="Spinning horn and drum speaker cabinet for any track.")
+        rows, thumbs = self.rows(self.entry(), [other])
+        self.assertEqual([l for l, _ in rows], [self.pc.CHECK])
+        self.assertIn("`whirlz`", rows[0][1])
+        self.assertIn("<img", thumbs[0])
+        self.assertEqual(self.rows(self.entry(), [dict(other, style="reverb")])[0], [])
+
+    def test_a_name_that_extends_the_same_developers_other(self):
+        base = self.entry("strumz", summary="Pick a chord.", style="delay")
+        self.assertIn("extends", self.rows(self.entry("strumz-sadboi", name="Strumz Sadboi"), [base])[0][0][1])
+        self.assertEqual(self.rows(self.entry("strumz-sadboi", name="Strumz Sadboi", repo="other/x"), [base])[0], [])
+
+    def test_a_helper_plugin(self):
+        rows, _ = self.rows(self.entry(summary="Companion to the Velvetz string machine."))
+        self.assertIn("helper", rows[0][1])
+
+    def test_past_ten_a_week_is_a_note_not_a_failure(self):
+        recent = [self.entry("p%d" % i, author=" acme ") for i in range(10)]
+        self.assertEqual(self.rows(self.entry(), recent=recent[:9])[0], [])
+        rows, _ = self.rows(self.entry(), recent=recent)
+        self.assertEqual([l for l, _ in rows], [self.pc.NOTE])
+        self.assertIn("not a limit", rows[0][1])
+
+    def test_the_precheck_run_passes_mains_entries_to_every_entry(self):
+        with open(os.path.join(os.path.dirname(self.pc.__file__), "catalog_precheck.py")) as f:
+            self.assertIn("others=others, recent=recent", f.read())
+
+    def test_recently_added_skips_moves(self):
+        log = ("A\tcatalog/plugins/new.json\nA\tcatalog/closed/moved.json\nD\tcatalog/listings/moved.json\n"
+               "R090\tcatalog/plugins/old.json\tcatalog/plugins/renamed.json\nM\tcatalog/plugins/edited.json\nA\tcatalog/listings/link.json\n")
+        self.assertEqual(self.q.recently_added("main", git=lambda *a: log), ["catalog/plugins/new.json"])
 
 
 if __name__ == "__main__":

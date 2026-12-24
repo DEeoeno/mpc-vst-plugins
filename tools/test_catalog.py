@@ -4731,6 +4731,15 @@ class ControllersTest(unittest.TestCase):
         self.assertEqual(controllers_check.check(json.load(open(os.path.join(root, "catalog", "controllers.json"))))[0], [])
         self.assertEqual(self.errs(self.doc()), [])
 
+    def test_the_site_publishes_it(self):
+        """The Plugin Manager fetches <site>/controllers.json: without it the Controllers list is empty."""
+        root = os.path.dirname(HERE)
+        with tempfile.TemporaryDirectory() as t:
+            json.dump(self.doc(), open(os.path.join(t, "c.json"), "w"))
+            subprocess.run([sys.executable, os.path.join(HERE, "catalog_site.py"), "--catalog", os.path.join(HERE, "catalog_site", "fixture-catalog.json"),
+                            "--controllers", os.path.join(t, "c.json"), "--out", os.path.join(t, "site")], cwd=root, check=True, capture_output=True)
+            self.assertEqual(json.load(open(os.path.join(t, "site", "controllers.json"))), self.doc())
+
     def test_the_file_must_be_the_right_shape(self):
         for bad in ({}, {"schema": 2, "controllers": []}, {"schema": 1}, []):
             self.assertTrue(self.errs(bad), bad)

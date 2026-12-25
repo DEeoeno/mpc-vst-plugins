@@ -7,7 +7,7 @@ summary: How to use the Plugin Manager - the 3.0 app for MPC OS 3.11 and later, 
 
 This is the manual for the **OpenMPC Plugin Manager**, which installs, updates and removes what is in the catalog on your MPC or Force. To put it on your MPC in the first place, use the [Install page](install.html). Quick answers are in the [FAQ](faq.html).
 
-**Which one have you got?** On **MPC OS 3.11 or later**, version **3.0** is an app in the mode menu, described first. It is in [beta](https://github.com/open-mpc/plugin-manager/releases/tag/plugin-manager-app-v3.0.0-beta.1). On **3.10.1 and earlier**, version **2.x** is a plugin on a track: see the sections marked 2.x below.
+**Which one have you got?** On **MPC OS 3.11 or later**, version **3.0** is an app in the mode menu, described first. It is in [beta](https://github.com/open-mpc/plugin-manager/releases/tag/plugin-manager-app-v3.0.0-beta.2). On **3.10.1 and earlier**, version **2.x** is a plugin on a track: see the sections marked 2.x below.
 
 ## The 3.0 app
 Open the mode menu, go to the page after the last page of modes, and tap **Plugin Manager**. It needs a network connection for the catalog. **EXIT** goes back to MPC.

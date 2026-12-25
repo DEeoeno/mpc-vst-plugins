@@ -19,12 +19,12 @@ Answer two questions below for your steps, or open the full instructions under t
 Version 3.0 is a **launcher app**. It is in **beta**: expect bugs, and save your project before you use it.
 
 ### Download the app
-Get the zip for your MPC from [the 3.0 beta release](https://github.com/open-mpc/plugin-manager/releases/tag/plugin-manager-app-v3.0.0-beta.1):
+Get the zip for your MPC from [the 3.0 beta release](https://github.com/open-mpc/plugin-manager/releases/tag/plugin-manager-app-v3.0.0-beta.2):
 
 | Your MPC | Download |
 |---|---|
-| **Second generation**: MPC Live III, X, Key 61, Key 37 | [`Plugin-Manager-Launcher-3.0.0-beta.1-mpc-aarch64.zip`](https://github.com/open-mpc/plugin-manager/releases/download/plugin-manager-app-v3.0.0-beta.1/Plugin-Manager-Launcher-3.0.0-beta.1-mpc-aarch64.zip) |
-| **First generation**: MPC Live, Live II, One, X, Key 61, Key 37, and the Force | [`Plugin-Manager-Launcher-3.0.0-beta.1-mpc-armv7.zip`](https://github.com/open-mpc/plugin-manager/releases/download/plugin-manager-app-v3.0.0-beta.1/Plugin-Manager-Launcher-3.0.0-beta.1-mpc-armv7.zip) |
+| **Second generation**: MPC Live III, X, Key 61, Key 37 | [`Plugin-Manager-Launcher-3.0.0-beta.2-mpc-aarch64.zip`](https://github.com/open-mpc/plugin-manager/releases/download/plugin-manager-app-v3.0.0-beta.2/Plugin-Manager-Launcher-3.0.0-beta.2-mpc-aarch64.zip) |
+| **First generation**: MPC Live, Live II, One, X, Key 61, Key 37, and the Force | [`Plugin-Manager-Launcher-3.0.0-beta.2-mpc-armv7.zip`](https://github.com/open-mpc/plugin-manager/releases/download/plugin-manager-app-v3.0.0-beta.2/Plugin-Manager-Launcher-3.0.0-beta.2-mpc-armv7.zip) |
 
 Unzip it. You get one folder, **`plugin-manager`**. The first-generation build has only been tested in emulation.
 

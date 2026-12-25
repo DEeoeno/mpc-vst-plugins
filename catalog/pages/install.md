@@ -23,7 +23,7 @@ Get the zip for your MPC from [the 3.0 beta release](https://github.com/open-mpc
 
 | Your MPC | Download |
 |---|---|
-| **Second generation**: MPC Live III, X, Key 61, Key 37 | [`Plugin-Manager-Launcher-3.0.0-beta.2-mpc-aarch64.zip`](https://github.com/open-mpc/plugin-manager/releases/download/plugin-manager-app-v3.0.0-beta.2/Plugin-Manager-Launcher-3.0.0-beta.2-mpc-aarch64.zip) |
+| **Second generation**: MPC Live III, XL, One G2, Key 37 G2 | [`Plugin-Manager-Launcher-3.0.0-beta.2-mpc-aarch64.zip`](https://github.com/open-mpc/plugin-manager/releases/download/plugin-manager-app-v3.0.0-beta.2/Plugin-Manager-Launcher-3.0.0-beta.2-mpc-aarch64.zip) |
 | **First generation**: MPC Live, Live II, One, X, Key 61, Key 37, and the Force | [`Plugin-Manager-Launcher-3.0.0-beta.2-mpc-armv7.zip`](https://github.com/open-mpc/plugin-manager/releases/download/plugin-manager-app-v3.0.0-beta.2/Plugin-Manager-Launcher-3.0.0-beta.2-mpc-armv7.zip) |
 
 Unzip it. You get one folder, **`plugin-manager`**. The first-generation build has only been tested in emulation.
